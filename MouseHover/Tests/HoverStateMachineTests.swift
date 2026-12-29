@@ -1,0 +1,157 @@
+import XCTest
+@testable import MouseHover
+
+final class HoverStateMachineTests: XCTestCase {
+    private let file = HoverTarget(path: "/tmp/a.pdf", isDirectory: false)
+    private let folder = HoverTarget(path: "/tmp/Dir", isDirectory: true)
+
+    private func makeMachine(delay: TimeInterval = 0.3, cooldown: TimeInterval = 1.0) -> HoverStateMachine {
+        HoverStateMachine(config: .init(hoverDelay: delay, cooldown: cooldown))
+    }
+
+    func testHoverSchedulesThenFires() {
+        var machine = makeMachine()
+        let actions = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        XCTAssertEqual(actions, [.schedule(deadline: 100.3, target: file)])
+        XCTAssertNil(machine.timerFired(at: 100.2))
+        XCTAssertEqual(machine.timerFired(at: 100.3), .fire(file))
+    }
+
+    func testNoScheduleWithoutModifiers() {
+        var machine = makeMachine()
+        let actions = machine.handle(.mouseOnTarget(file, modifiersSatisfied: false, now: 100))
+        XCTAssertEqual(actions, [])
+        XCTAssertNil(machine.timerFired(at: 100.5))
+    }
+
+    func testModifierPressStartsTimerAndReleaseCancels() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: false, now: 100))
+        XCTAssertEqual(
+            machine.handle(.modifiers(satisfied: true, now: 101)),
+            [.schedule(deadline: 101.3, target: file)]
+        )
+        XCTAssertEqual(machine.handle(.modifiers(satisfied: false, now: 101.1)), [.cancel])
+        XCTAssertNil(machine.timerFired(at: 101.5))
+    }
+
+    func testModifierRepressReschedulesFromNewTime() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        _ = machine.handle(.modifiers(satisfied: false, now: 100.1))
+        let actions = machine.handle(.modifiers(satisfied: true, now: 100.2))
+        XCTAssertEqual(actions, [.schedule(deadline: 100.5, target: file)])
+        XCTAssertEqual(machine.timerFired(at: 100.5), .fire(file))
+    }
+
+    func testMouseOffTargetCancels() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        XCTAssertEqual(machine.handle(.mouseOffTarget(now: 100.1)), [.cancel])
+        XCTAssertNil(machine.timerFired(at: 100.5))
+    }
+
+    func testDragCancels() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        XCTAssertEqual(machine.handle(.dragBegan(now: 100.1)), [.cancel])
+        XCTAssertNil(machine.timerFired(at: 100.5))
+    }
+
+    func testCooldownBlocksImmediateSecondTarget() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        XCTAssertEqual(machine.timerFired(at: 100.3), .fire(file))
+
+        // 立刻移动到另一个目标：冷却期内不调度
+        XCTAssertEqual(machine.handle(.mouseOffTarget(now: 100.35)), [.cancel])
+        XCTAssertEqual(machine.handle(.mouseOnTarget(folder, modifiersSatisfied: true, now: 100.4)), [])
+        XCTAssertNil(machine.timerFired(at: 101.0))
+
+        // 冷却结束后再次移动/悬停可调度（同一目标上鼠标事件触发补启动）
+        XCTAssertEqual(
+            machine.handle(.mouseOnTarget(folder, modifiersSatisfied: true, now: 101.5)),
+            [.schedule(deadline: 101.8, target: folder)]
+        )
+        XCTAssertEqual(machine.timerFired(at: 101.8), .fire(folder))
+    }
+
+    func testSameTargetDoesNotRefireUntilLeave() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        XCTAssertEqual(machine.timerFired(at: 100.3), .fire(file))
+
+        // 仍悬停在同一目标：移动、松开/重按、冷却结束后都不再触发
+        XCTAssertEqual(machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100.5)), [])
+        XCTAssertEqual(machine.handle(.modifiers(satisfied: false, now: 100.6)), [])
+        XCTAssertEqual(machine.handle(.modifiers(satisfied: true, now: 100.7)), [])
+        XCTAssertEqual(machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 102.0)), [])
+        XCTAssertNil(machine.timerFired(at: 102.5))
+
+        // 离开后重新悬停，可再次调度
+        _ = machine.handle(.mouseOffTarget(now: 103))
+        XCTAssertEqual(
+            machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 103)),
+            [.schedule(deadline: 103.3, target: file)]
+        )
+    }
+
+    func testMovingToDifferentTargetReschedules() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        let actions = machine.handle(.mouseOnTarget(folder, modifiersSatisfied: true, now: 100.5))
+        XCTAssertEqual(actions, [.schedule(deadline: 100.8, target: folder)])
+        XCTAssertEqual(machine.timerFired(at: 100.8), .fire(folder))
+    }
+
+    func testSameTargetMoveDoesNotRestartTimer() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        XCTAssertEqual(machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100.15)), [])
+        XCTAssertEqual(machine.timerFired(at: 100.3), .fire(file))
+    }
+
+    func testEarlyTimerWithinToleranceStillFires() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        XCTAssertEqual(machine.timerFired(at: 100.27), .fire(file))
+    }
+
+    func testCustomDelay() {
+        var machine = makeMachine(delay: 0.5)
+        XCTAssertEqual(
+            machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 10)),
+            [.schedule(deadline: 10.5, target: file)]
+        )
+        XCTAssertNil(machine.timerFired(at: 10.4))
+        XCTAssertEqual(machine.timerFired(at: 10.5), .fire(file))
+    }
+
+    func testResetPendingClearsHover() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        XCTAssertEqual(machine.resetPending(), .cancel)
+        XCTAssertNil(machine.timerFired(at: 100.5))
+    }
+
+    func testMotionCancelsTimerAndSameTargetRestartsAfterStop() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        XCTAssertEqual(machine.handle(.motionBegan(now: 100.1)), [.cancel])
+        XCTAssertNil(machine.timerFired(at: 100.5))
+        XCTAssertEqual(
+            machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100.2)),
+            [.schedule(deadline: 100.5, target: file)]
+        )
+        XCTAssertEqual(machine.timerFired(at: 100.5), .fire(file))
+    }
+
+    func testMotionAfterFireDoesNotRefireSameTarget() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        XCTAssertEqual(machine.timerFired(at: 100.3), .fire(file))
+        XCTAssertEqual(machine.handle(.motionBegan(now: 100.4)), [])
+        XCTAssertEqual(machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100.5)), [])
+        XCTAssertNil(machine.timerFired(at: 101.5))
+    }
+}

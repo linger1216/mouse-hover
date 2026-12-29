@@ -1,2 +1,318 @@
-# mouse-hover
-A macOS menu bar tool that opens Finder files/folders when you hold Option and hover the mouse over them.
+# MouseHover
+
+原生 macOS 菜单栏小工具：在 Finder 中按住配置的触发键（可为空），把鼠标悬停在文件或文件夹上达到设定时间后，自动打开该项目。Swift + AppKit，事件驱动，无第三方依赖。
+
+## 功能
+
+- 常驻菜单栏，`LSUIElement = true`，不显示 Dock 图标。
+- 触发键支持 `Option` / `Command` / `Control` / `Shift` 任意组合，也可显式选择“无触发键”。
+- 悬停时间支持预置 `200 / 300 / 500 / 800 ms` 与自定义 `100–2000 ms`；鼠标滑动期间不做判断，停稳约 100 ms 后才解析并开始悬停计时。
+- 触发动作可配置：双击（默认，打开文件/在当前 Finder 窗口进入文件夹）或右键（在鼠标位置弹出 Finder 右键菜单）。
+- 检测进程可配置：当前仅支持访达（Finder）。
+- 设置界面可切换简体中文 / English，立即生效。
+- 打开目标改为复选框：文件（含后缀过滤）、文件夹、边栏项目（个人收藏/位置/标签）、路径栏项目、工具栏导航按钮（返回/前进）。
+- 文件后缀过滤：多后缀、逗号或空格分隔、大小写与点号不敏感；仅对文件生效。
+- 开机启动（`SMAppService.mainApp`）。
+- 辅助功能权限检测、首次启动引导与系统设置跳转。
+- 配置写入 `UserDefaults`，修改后立即生效。
+- `CGEventTap`（`listenOnly`）监听鼠标与修饰键事件，不拦截系统事件；AX 查询在后台队列执行并做去抖/短时缓存。
+
+## 环境要求
+
+- macOS 13+
+- Swift 5.9+
+- Xcode 15+（推荐，`swift test` 需要完整 Xcode 工具链）或 Command Line Tools
+
+## 构建
+
+### Xcode
+
+用 Xcode 打开仓库根目录的 `Package.swift`，选择 `MouseHover` scheme 运行即可。项目为标准 Swift Package，无需额外依赖。
+
+### 命令行
+
+图标由 `./scripts/make_icon.sh` 生成（`Resources/MouseHover.icns`），改动图标后重跑该脚本再打包。
+
+```bash
+chmod +x scripts/build_app.sh
+./scripts/build_app.sh release
+open build/MouseHover.app
+```
+
+生成产物为 `build/MouseHover.app`（含 `Resources/Info.plist`，`LSUIElement = true`），脚本会自动同步部署到 `/Applications/MouseHover.app`（若可写）。建议从 `/Applications` 运行并启用开机启动，登录项注册更稳定。
+
+**稳定签名（重建后无需重新授权）**：
+
+- 首次构建会自动运行 `scripts/setup_signing_identity.sh`，在登录钥匙串创建本地自签名代码签名证书 `MouseHover Local Signing`，之后使用该证书签名。
+- 签名后的 designated requirement 为 `identifier "com.mousehover.app" and certificate leaf = H"..."`，不随二进制 cdhash 变化；在系统设置授权一次后，后续重建版本继续匹配同一条目。
+- 可通过环境变量 `MOUSEHOVER_SIGN_IDENTITY` 指定其他已有签名身份；证书创建失败时回退 ad-hoc 签名并输出警告。
+- 从旧 ad-hoc 版本升级到证书签名版本时，需要移除旧授权条目并重新添加一次 `/Applications/MouseHover.app`。
+
+> 说明：本机环境只安装了 Command Line Tools 且 `PackageDescription` 残留过期接口，构建脚本会自动准备清理后的模块副本绕过该工具链问题；安装了完整 Xcode 的机器直接 `swift build` 即可。
+
+## 分发与 DMG 打包
+
+### 对外正确分发需要什么
+
+要给别人的 Mac 正常安装（无“无法验证开发者”拦截），需要：
+
+1. **Apple Developer Program 会员**（约 $99/年）。
+2. **Developer ID Application 证书**：用于签名 `.app` 与 `.dmg`。仅打 DMG 不需要 Developer ID Installer（那只用于 `.pkg`）。
+3. **Hardened Runtime + 时间戳签名**，并带 `Resources/MouseHover.entitlements`（`com.apple.security.automation.apple-events`，用于 hardened runtime 下通过 AppleScript 控制 Finder）。
+4. **Apple 公证（notarization）** 并把公证票据 staple 到 DMG。
+
+别人拿到的是：
+- 你 App 签名里的**公开证书链**（显示 `Developer ID Application: 你的名字 (TEAMID)`）和公钥，不含你的私钥、Apple ID、密码。
+- Apple 签发的**公证票据**（stapled 在 DMG/App 内）。
+- 仍然需要**每位用户自行授权**：辅助功能权限（`系统设置 → 隐私与安全性 → 辅助功能`）和首次文件夹双击时的自动化控制 Finder 权限，TCC 权限无法随 App 预置分发。
+
+### 打包步骤
+
+```bash
+# 1. 准备 Developer ID Application 证书并导入登录钥匙串
+#    Xcode → Settings → Accounts → Manage Certificates → "+" → Developer ID Application
+
+# 2. 保存公证凭据（只需一次；密码是 Apple ID 的 App 专用密码）
+xcrun notarytool store-credentials "mousehover-notary" \
+  --apple-id "you@example.com" \
+  --team-id "TEAMID" \
+  --password "app-specific-password"
+
+# 3. 构建 + 签名 + 打 DMG + 公证 + staple
+MOUSEHOVER_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+NOTARY_PROFILE="mousehover-notary" \
+./scripts/package_dmg.sh 1.0.0
+
+# 4. 校验
+codesign --verify --deep --strict --verbose=2 build/MouseHover.app
+spctl -a -vv --type execute build/MouseHover.app
+xcrun stapler validate build/MouseHover-1.0.0.dmg
+shasum -a 256 build/MouseHover-1.0.0.dmg
+```
+
+脚本会自动：`swift build -c release` → 用 Developer ID + hardened runtime + timestamp + entitlements 签名 → 生成含 `MouseHover.app` 与 `Applications` 软链接的 DMG → 签名 DMG → 提交公证并 staple → `hdiutil verify`。
+
+### 接收者安装步骤
+
+1. 下载 `MouseHover-1.0.0.dmg`，双击打开。
+2. 把 `MouseHover` 拖到 `Applications`，推出 DMG。
+3. 从“应用程序”启动；首次启动会请求辅助功能权限（或到 `系统设置 → 隐私与安全性 → 辅助功能` 点 `+` 添加 `/Applications/MouseHover.app` 并打开）。
+4. 首次悬停文件夹双击时会请求“自动化 → 访达”，点允许；拒绝则回退新窗口打开。
+5. 应用只出现在菜单栏，无 Dock 图标；设置页可配置触发键、触发动作、语言等。
+
+### 没有 Developer ID 时
+
+- 使用默认本地自签名证书执行 `./scripts/package_dmg.sh` 也能生成 DMG（适合本机/团队测试），但**别人的 Mac 上的 Gatekeeper 不会信任该证书**，会提示“无法验证开发者”。接收者需在 `系统设置 → 隐私与安全性` 中手动点“仍要打开”，或执行 `xattr -dr com.apple.quarantine /Applications/MouseHover.app`。
+- 同一本地证书签名的后续版本会保持相同的 designated requirement（证书 leaf），接收者授权一次辅助功能后可跨版本保留；但 Gatekeeper 仍需手动绕过一次。
+- ad-hoc 签名的版本不建议分发：Gatekeeper 会拦截，且每次重建 TCC 授权失效。
+
+## 权限
+
+### 辅助功能（Accessibility）
+
+1. 首次启动会弹出系统授权提示；未授权时应用不会崩溃，菜单栏显示 `⚠️ 需要辅助功能权限`，设置页显示“未授予”。
+2. 也可手动前往：**系统设置 → 隐私与安全性 → 辅助功能**，点 `+` 选择 `/Applications/MouseHover.app`（或从 Finder 拖入）。
+3. 授权后点击菜单栏警告项、重新打开菜单，或在设置页点击“重新检测”，即可创建事件监听。应用不做权限轮询。
+4. 构建脚本使用本地稳定证书签名；首次授权后重新构建无需重复授权。仅在从旧 ad-hoc 条目升级或更换签名证书时，需要移除旧条目并重新添加一次。
+
+### 自动化（Automation）
+
+双击触发且目标为文件夹时，使用 Finder AppleScript 在当前窗口进入文件夹，需要 **自动化 → MouseHover → 访达** 权限：
+
+- 首次打开文件夹时系统会弹窗询问，点击允许即可；可点击设置页的“自动化设置”跳转查看。
+- 若拒绝授权、Finder 无窗口或脚本执行失败，会回退为使用 Finder 打开（可能新开窗口）。
+
+## 使用方式
+
+1. 打开一个 Finder 窗口。
+2. 默认配置：按住 `⌥ Option`，把鼠标悬停在文件或文件夹上 300 ms。
+   - 触发动作默认为“双击”：文件使用系统默认应用打开（`NSWorkspace.shared.open(url)`）；文件夹在当前 Finder 窗口进入（Finder AppleScript 设置 `front window` 的 `target`，需自动化权限）；Finder 界面控件（边栏项目、路径栏项目、返回/前进按钮）执行一次原生单击。
+   - 触发动作改为“右键”：在鼠标位置发送右键事件，弹出 Finder 右键菜单。
+   - 仅当“检测进程”所选应用（当前仅访达）位于前台时触发。
+   - 是否允许悬停触发由“打开目标”复选框控制；默认仅勾选“文件”和“文件夹”，边栏/路径栏/导航按钮默认关闭。
+3. 松开任意已配置的修饰键、移出项目、开始滑动鼠标、Finder 失去前台、按下/拖拽鼠标，都会立即取消待触发；滑动过程中不解析、不判断，停稳约 100 ms 后才重新评估。
+4. 实际触发耗时 ≈ 停稳稳定时间（100 ms）+ 悬停时间。
+5. 触发后进入 1 秒冷却；同一项目在鼠标移出前不会重复触发。
+5. 点击菜单栏图标可启用/停用、查看权限、打开设置、退出；设置页可切换中英文，菜单与设置文案立即更新。
+
+## 配置说明
+
+| 配置项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `enabled` | `true` | 总开关；关闭后立即取消待触发并停止响应。 |
+| `triggerModifiers` | `Option` | 修饰键集合，支持 `Option` / `Command` / `Control` / `Shift` 任意组合。配置的键必须全部按住（子集语义：额外按住的修饰键不影响匹配）；释放任意一个已配置修饰键即取消。空集合表示“无触发键”，需要在设置页显式开启“不使用触发键”，会显示误触发提示；延迟低于 300 ms 时额外警告但不阻止。 |
+| `hoverDelayMs` | `300` | 预置 200/300/500/800 ms，自定义范围 100–2000 ms；越界值会被限制到范围内。鼠标停稳约 100 ms 后才开始计时，滑动中立即取消待触发。 |
+| `openFiles` | `true` | 是否允许文件触发；取消勾选时文件后缀输入框禁用（后缀仍保留）。 |
+| `openFolders` | `true` | 是否允许内容区文件夹触发。 |
+| `openSidebarItems` | `false` | 是否允许 Finder 边栏条目（个人收藏、位置、标签等）触发；双击动作等价单击边栏条目。 |
+| `openPathBarItems` | `false` | 是否允许 Finder 底部路径栏项目触发；双击动作等价单击路径项目。 |
+| `openNavigationButtons` | `false` | 是否允许 Finder 工具栏“返回/前进”按钮触发；双击动作等价单击一次。 |
+| `fileExtensions` | `[]` | 仅对文件生效，文件夹与 Finder 界面控件不受后缀过滤影响。空数组表示所有文件；支持逗号、空格、全角逗号、顿号分隔；`.pdf` 与 `pdf` 等价，大小写不敏感。 |
+| `launchAtLogin` | `false` | 通过 `SMAppService.mainApp` 注册/注销，失败时在设置页显示错误，不影响其他功能。 |
+| `triggerAction` | `doubleClick` | 悬停触发后的动作：`doubleClick` 双击（打开文件 / 在当前 Finder 窗口进入文件夹）或 `rightClick` 右键（在鼠标位置弹出 Finder 菜单）。 |
+| `monitoredApp` | `finder` | 检测进程；仅当该应用位于前台时触发。当前仅支持访达（`com.apple.finder`）。 |
+| `language` | `zh-Hans` | 界面语言：`zh-Hans` 简体中文 / `en` English；修改后菜单与设置窗口立即更新。 |
+
+配置保存在标准 `UserDefaults` 域，键名即上表字段名。旧版 `openTarget`（`foldersOnly` / `filesOnly` / `both`）在首次启动时自动迁移到 `openFolders` / `openFiles`。所有修改立即生效并持久化。
+
+## 项目结构
+
+```text
+MouseHover/
+  App/
+    MouseHoverApp.swift
+    AppDelegate.swift
+  MenuBar/
+    StatusItemController.swift
+  Core/
+    HoverMonitor.swift
+    HoverStateMachine.swift
+    TriggerKeyMatcher.swift
+    FinderElementResolver.swift
+    OpenTargetFilter.swift
+    OpenActionService.swift
+    PermissionService.swift
+    LaunchAtLoginService.swift
+  Settings/
+    SettingsView.swift
+    SettingsStore.swift
+    Localization.swift
+  Tests/
+    HoverStateMachineTests.swift
+    TriggerKeyMatcherTests.swift
+    OpenTargetFilterTests.swift
+    SettingsStoreTests.swift
+Resources/Info.plist
+Resources/MouseHover.icns
+Resources/MouseHover.entitlements
+scripts/build_app.sh
+scripts/setup_signing_identity.sh
+scripts/package_dmg.sh
+scripts/make_icon.sh
+scripts/make_icon.swift
+Package.swift
+```
+
+实现要点：
+
+- 状态机 `HoverStateMachine` 为纯逻辑，时间注入，单测覆盖调度、取消、冷却、触发后去重。
+- 设置窗口使用纯 AppKit（`NSViewController` + `NSStackView`），不依赖 SwiftUI 宏插件。
+- 事件回调在主线程序列；AX 解析放到串行后台队列，鼠标移动时做 25 ms 最小间隔去抖、同位置 150 ms 缓存，且只应用最新一次请求结果。
+- 定时器为可取消的 `DispatchWorkItem` + 代际校验，无常驻高频 Timer。
+
+## 已知限制
+
+1. **文件夹打开方式**：双击动作下，文件夹通过 Finder AppleScript 设置当前 Finder 窗口的 `target`，在当前窗口进入；需要自动化权限。首次使用会弹系统授权；若拒绝授权、Finder 无窗口或脚本失败，回退为使用 Finder 打开（可能新开窗口）。“右键”动作为发送合成右键事件（带本应用标记，监听器忽略自身事件）。
+2. **触发键范围**：仅支持修饰键组合；不支持字母、数字、功能键（结构上可扩展）。
+3. **AX 区域判断**：Finder 文件项通过 `AXUIElementCreateSystemWide` → `AXUIElementCopyElementAtPosition` → 向上查找 `AXURL` 解析。界面区域按 Finder AX 层次分类：路径栏为 `AXList`（描述“路径”/“Path”）；边栏为 `AXOutline`（描述“边栏”/“Sidebar”或旧版 `AXSplitter` 第一个子区域）；工具栏仅识别“返回”/“前进”（含中英文）按钮；边栏表头、其他工具栏按钮、空白区不触发。不同 Finder 视图、macOS 版本、语言、多显示器/Stage Manager/全屏下元素层次可能不同，极端情况可能漏判。路径栏的 `AXURL` 为 file reference URL，已通过 `filePathURL` 转成普通路径。
+4. **文件删除/移动**：解析时要求路径存在；定时器触发前再次校验 `fileExists`，不存在则取消且不进入冷却。
+5. **同项目去重**：触发后保持悬停不会重复打开，需移出项目后重新悬停；冷却期内不调度新的触发。
+6. **额外修饰键**：按“配置的修饰键全部按下即匹配”的子集语义实现，额外修饰键不阻止触发。
+7. **权限生效时机**：不做轮询，授权后需通过菜单栏或设置页“重新检测”创建事件监听。
+8. **开机启动**：`SMAppService.mainApp` 依赖 App bundle、签名与稳定路径；从 `build/` 运行或 ad-hoc 签名环境下注册可能失败，失败原因会显示在设置页；状态为 `requiresApproval` 时需在 **系统设置 → 通用 → 登录项** 中允许。
+9. **网络卷 / iCloud 占位文件**：能解析到 URL 就尝试打开；失败通过 `os.Logger`（subsystem `com.mousehover.app`）记录，不弹窗。
+10. **未做自动化验证的部分**：本开发环境没有完整 Xcode，未运行 `xcodebuild`；`SMAppService` 注册、多显示器/Stage Manager、触发时延与拖拽场景需按下方清单人工验证。Finder 解析、当前窗口导航与右键菜单已通过本地端到端测试进程验证（见测试结果）。
+11. **本地签名证书**：`MouseHover Local Signing` 是登录钥匙串中的自签名证书（非 Apple 开发者证书），仅用于本机保持 TCC 授权稳定，未做公证；如需分发应替换为正式 Developer ID 签名与公证。若证书创建失败构建脚本会回退 ad-hoc，此时重建后仍需重新授权。
+
+## 测试结果
+
+### 单元测试
+
+覆盖 4 个测试文件共 41 个用例：
+
+- `HoverStateMachineTests`（15）：调度与触发、滑动暂停/停稳重计、触发后滑动不重复、修饰键按下/松开/重按、移出取消、拖拽取消、冷却、同目标去重、切换目标、提前定时容错、自定义延迟、重置。
+- `TriggerKeyMatcherTests`（8）：空配置、单键、组合键、额外修饰键、释放取消、非修饰 flags 忽略、显示文案。
+- `OpenTargetFilterTests`（10）：文件/文件夹复选框独立组合、空后缀、多后缀大小写/点号、不匹配、文件夹忽略过滤、边栏/路径栏/导航按钮复选框、界面目标不受后缀过滤、输入解析。
+- `SettingsStoreTests`（8）：默认值（含新配置/复选框/语言）、持久化往返、旧版 `openTarget` 迁移、新配置非法值回退默认、空触发键持久化、范围钳制、后缀规范化、变更回调。
+
+结果：**41/41 通过，0 断言失败**。
+
+```bash
+swift test   # 需要完整 Xcode 工具链提供 XCTest
+```
+
+本机只有 Command Line Tools、没有 XCTest 框架，因此使用临时 XCTest 兼容 runner 直接编译同一批测试源文件执行，结果为 `合计: 41/41 通过, 0 个断言失败`。
+
+### 构建与运行
+
+- Release 构建成功，生成 `build/MouseHover.app`，稳定本地证书签名有效，`Info.plist` 中 `LSUIElement = true`。
+- 连续两次重建验证：二进制哈希不同，但 `codesign -dr -` 输出的 designated requirement 均为 `identifier "com.mousehover.app" and certificate leaf = H"788c92f4b29fa81d9511595063f857dc17b93233"`，保持一致。
+- 启动后进程常驻且仅出现在菜单栏（无 Dock 图标）。
+- 设置页布局冒烟验证通过：内容可滚动（视口 600×700，文档 600×866），切换语言到 English 后窗口标题与控件文案重建成功，触发动作可切换到 `rightClick`。
+- Finder 当前窗口导航脚本已用 `osascript` 对真实 Finder 窗口验证（含空格与双引号路径），可将 `front window` 的 `target` 切换到目标文件夹且不新开窗口。
+- 本地端到端测试进程（使用开发环境已有权限，直接驱动 `HoverMonitor`）验证通过：
+  - `FinderElementResolver` 在真实 Finder 列表视图解析 `AXURL`，侧边栏、工具栏、空白区域、路径栏均返回 `nil`；
+  - 无触发键 + 200 ms 悬停文件夹（双击动作）→ Finder `front window` 切换到目标文件夹，窗口数保持 1；
+  - 切换为右键动作后悬停 → Finder 右键菜单窗口出现；
+  - 在文件夹条目上连续滑动 0.7 s（超过停稳 + 悬停延迟）→ 不触发；停止移动约 0.3 s 后 → 触发并在当前 Finder 窗口进入文件夹（窗口数保持 1）。
+
+### 性能实测
+
+测量条件：Release 构建，macOS 27.2.1 arm64，启动 10 秒后每 2 秒用 `ps -o %cpu,rss` 采样 5 次；当前未授予辅助功能权限（事件监听未创建，处于菜单栏空闲状态）。
+
+| 指标 | 目标 | 实测 |
+| --- | --- | --- |
+| 空闲 CPU | < 1% | **0.0%**（5 次采样均为 0.0%） |
+| 常驻内存 RSS | < 80 MB | **57.2–66.8 MB**（最新构建，启动后 8–12 s 采样）；较早构建为 28.4–40.5 MB |
+
+> 授权后事件监听建立，空闲状态仍为事件驱动；触发延迟 ±50 ms 与触发到调用打开动作 <100 ms 需在真机授权后结合手动清单/Instruments 实测。
+
+## 手动测试清单
+
+准备：`open build/MouseHover.app`；在 `/tmp` 准备测试文件夹，包含文件夹与 `a.pdf`、`b.PDF`、`c.txt`、`d.docx` 等文件。
+
+**基础与权限**
+
+- [ ] 启动后只在菜单栏出现，Dock 中没有图标。
+- [ ] 未授权时不崩溃：菜单栏显示 `⚠️ 需要辅助功能权限`，设置页显示“未授予”，点击按钮跳到系统设置辅助功能页。
+- [ ] 授权后通过菜单或设置页“重新检测”生效，菜单显示“已授予”。
+- [ ] 配置修改后立即生效，退出重启后保持。
+- [ ] 深色模式下菜单栏图标（template）可见。
+
+**核心触发**
+
+- [ ] 默认配置：Finder 前台按住 `Option` 悬停文件 300 ms，用默认应用打开。
+- [ ] 默认配置：悬停文件夹，用 Finder 打开；记录是当前窗口还是新窗口（已知限制）。
+- [ ] 触发动作“双击”（默认）：悬停文件用默认应用打开；悬停文件夹在当前 Finder 窗口进入，不新开 Finder 窗口；首次弹自动化授权，拒绝后回退新窗口。
+- [ ] 触发动作“右键”：悬停后在鼠标位置弹出 Finder 右键菜单，不触发重复打开；菜单操作正常。
+- [ ] 检测进程显示“访达”；切到其他应用为前台时不触发。
+- [ ] 设置页切换 English：菜单栏与设置窗口文案立即变英文；重启后保持；切回简体中文正常。
+- [ ] 触发键改为 `Option+Command`：两者同时按住才触发，只按其中一个不触发。
+- [ ] 组合键按住悬停中，释放任意一个修饰键：立即取消，不打开。
+- [ ] `Command` 单键、`Control+Shift` 等组合正常工作。
+- [ ] 触发键设为“无”：设置页显式开关开启并显示误触发提示；延迟 <300 ms 时显示警告但不阻止；悬停达到延迟即触发。
+- [ ] 悬停时间选 200/300/500/800 ms 与自定义 150 ms：行为与选择一致并持久化。
+- [ ] 快速划过多个项目：不触发；在单个项目上来回缓慢滑动：不触发。
+- [ ] 滑动停止后开始计时，达到延迟后触发（总耗时约停稳 100 ms + 悬停延迟）。
+- [ ] 稳定驻留达到延迟：触发；中途移出项目：取消。
+- [ ] 鼠标左键按下/拖拽文件时：不触发。
+- [ ] 触发后 1 秒冷却内移动到另一个项目：不触发；冷却后重新悬停可触发。
+- [ ] 在同一项目上保持悬停：不会重复打开；移出后重新悬停可再次触发。
+
+**过滤**
+
+- [ ] 仅勾选“文件夹”：悬停文件不触发，悬停文件夹触发。
+- [ ] 仅勾选“文件”：悬停文件夹不触发，悬停文件触发。
+- [ ] “文件”“文件夹”都取消勾选：内容区均不触发，后缀输入框禁用。
+- [ ] 后缀 `pdf, docx`：`a.pdf`、`b.PDF`、`d.docx` 触发，`c.txt` 不触发且不进入冷却。
+- [ ] 后缀输入 `.pdf` 与 `pdf` 等价；清空后缀后所有文件触发。
+- [ ] 后缀过滤存在时悬停文件夹仍可触发（勾选文件夹）。
+- [ ] 勾选“路径栏项目”：悬停路径栏中的上级路径，当前窗口跳转到该路径；取消勾选时不触发。
+- [ ] 勾选“边栏项目”：悬停边栏“应用程序/下载”等条目，当前窗口跳转到对应位置；边栏分组标题不触发；取消勾选时不触发。
+- [ ] 勾选“工具栏导航按钮（返回/前进）”：悬停返回/前进按钮执行一次导航；其他工具栏按钮（共享、视图等）不触发；取消勾选时不触发。
+- [ ] 界面控件（边栏/路径栏/返回前进）在触发动作“右键”下弹出对应右键菜单。
+
+**边界情况**
+
+- [ ] Finder 不是前台应用或未运行：不触发；悬停中切换到其他应用：立即取消。
+- [ ] 鼠标在 Finder 空白区、侧边栏、工具栏：不触发。
+- [ ] 悬停等待期间删除/移动该文件：定时器到点后不打开、不进入冷却。
+- [ ] 网络卷或 iCloud 占位文件：尝试打开；失败时在 Console 查看 `com.mousehover.app` 日志。
+- [ ] 多显示器、Stage Manager、全屏 Finder：按屏幕坐标能正确解析对应项目。
+- [ ] 开机启动开关：注册/注销成功且重启后状态保持；若注册失败设置页显示错误且其他功能可用；`requiresApproval` 时系统设置登录项中有提示。
+- [ ] 空闲 CPU <1%、内存 <80 MB（Activity Monitor / `ps`）。
+- [ ] 触发延迟误差在 ±50 ms 内、触发到打开调用 <100 ms（可结合日志/Instruments 验证）。
+
+## License
+
+MIT，见 [LICENSE](LICENSE)。

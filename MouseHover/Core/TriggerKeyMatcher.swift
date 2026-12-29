@@ -1,0 +1,52 @@
+import CoreGraphics
+import Foundation
+
+/// 受支持的修饰键集合（与 CGEventFlags 位一致，便于持久化与比较）。
+struct ModifierSet: OptionSet, Hashable {
+    let rawValue: UInt64
+
+    static let shift = ModifierSet(rawValue: CGEventFlags.maskShift.rawValue)
+    static let control = ModifierSet(rawValue: CGEventFlags.maskControl.rawValue)
+    static let option = ModifierSet(rawValue: CGEventFlags.maskAlternate.rawValue)
+    static let command = ModifierSet(rawValue: CGEventFlags.maskCommand.rawValue)
+
+    static let supported: ModifierSet = [.shift, .control, .option, .command]
+
+    /// 仅保留 MouseHover 支持的四个修饰键。
+    init(flags: CGEventFlags) {
+        self = ModifierSet(rawValue: flags.rawValue).intersection(.supported)
+    }
+
+    init(rawValue: UInt64) {
+        self.rawValue = rawValue
+    }
+
+    /// 形如 "⌥⌘ Option+Command"，空集合返回 "无"。
+    var displayLabel: String {
+        if isEmpty { return "无" }
+        let entries: [(ModifierSet, String, String)] = [
+            (.control, "⌃", "Control"),
+            (.option, "⌥", "Option"),
+            (.shift, "⇧", "Shift"),
+            (.command, "⌘", "Command")
+        ]
+        let symbols = entries.filter { contains($0.0) }.map(\.1).joined()
+        let names = entries.filter { contains($0.0) }.map(\.2).joined(separator: "+")
+        return "\(symbols) \(names)"
+    }
+}
+
+enum TriggerKeyMatcher {
+    /// 配置的修饰键全部处于按下状态即匹配；空集合表示不需要按键。
+    static func isSatisfied(required: ModifierSet, flags: CGEventFlags) -> Bool {
+        if required.isEmpty { return true }
+        let current = ModifierSet(flags: flags)
+        return required.isSubset(of: current)
+    }
+
+    /// 任意一个已配置修饰键松开即不匹配。
+    static func isSatisfied(required: ModifierSet, modifierSet: ModifierSet) -> Bool {
+        if required.isEmpty { return true }
+        return required.isSubset(of: modifierSet)
+    }
+}
