@@ -14,6 +14,7 @@ final class SystemTargetResolver {
     ]
     private static let sidebarOutlineDescriptions = ["边栏", "sidebar"]
     private static let pathBarDescriptions = ["路径", "path"]
+    private static let navigationLabels: Set<String> = ["返回", "前进", "back", "forward"]
     private static let preferredIdentityRoles = [
         "AXButton", "AXLink", "AXRow", "AXCell", "AXTextField", "AXStaticText", "AXImage"
     ]
@@ -44,7 +45,7 @@ final class SystemTargetResolver {
             return resolveFinderChromeTarget(chain: chain, point: point)
         }
 
-        if let target = resolveFileSystemTarget(chain: chain, point: point, windowFrame: windowFrame) {
+        if let target = resolveFileSystemTarget(chain: chain, point: point, windowFrame: windowFrame, isFinder: isFinder) {
             return target
         }
 
@@ -76,7 +77,7 @@ final class SystemTargetResolver {
         return false
     }
 
-    private func resolveFinderChromeTarget(chain: [AXUIElement], point: CGPoint) -> HoverTarget {
+    private func resolveFinderChromeTarget(chain: [AXUIElement], point: CGPoint) -> HoverTarget? {
         if let pathList = chain.first(where: isPathBarList) {
             if let path = pathBarItemPath(list: pathList, at: point) {
                 return HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "pathbar:\(path)")
@@ -97,12 +98,28 @@ final class SystemTargetResolver {
         }
 
         if let button = chain.first(where: { stringAttribute($0, kAXRoleAttribute) == kAXButtonRole }) {
+            guard isEnabled(button) else { return nil }
             let desc = stringAttribute(button, "AXDescription") ?? stringAttribute(button, kAXTitleAttribute) ?? ""
             let rect = frameAttribute(button)
             let suffix = rect.map { "\(Int($0.midX)),\(Int($0.midY))" } ?? "\(Int(point.x)),\(Int(point.y))"
-            return HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "toolbar:\(desc):\(suffix)")
+            let label = desc.lowercased()
+            let isNavigationButton = Self.navigationLabels.contains(label)
+            return HoverTarget(
+                path: "",
+                isDirectory: false,
+                kind: .other,
+                identifier: "toolbar:\(desc):\(suffix)",
+                autoRepeat: isNavigationButton
+            )
         }
         return makeOtherTarget(chain: chain, point: point)
+    }
+
+    private func isEnabled(_ element: AXUIElement) -> Bool {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &value) == .success,
+              let value else { return true }
+        return (value as? Bool) ?? true
     }
 
     private func isPathBarList(_ element: AXUIElement) -> Bool {
@@ -153,7 +170,8 @@ final class SystemTargetResolver {
     private func resolveFileSystemTarget(
         chain: [AXUIElement],
         point: CGPoint,
-        windowFrame: CGRect?
+        windowFrame: CGRect?,
+        isFinder: Bool
     ) -> HoverTarget? {
         for element in chain {
             let role = stringAttribute(element, kAXRoleAttribute) ?? ""
@@ -173,6 +191,33 @@ final class SystemTargetResolver {
             guard let url = urlAttribute(element, "AXURL") ?? documentURL(from: element) else { continue }
             if let target = makeContentTarget(from: url) {
                 return target
+            }
+        }
+        // Finder 列表/分栏视图：命中行的空白区域或其他列时，AXURL 在行的子元素上。
+        if isFinder, let row = chain.first(where: { stringAttribute($0, kAXRoleAttribute) == kAXRowRole }) {
+            return contentTargetInFinderRow(row)
+        }
+        return nil
+    }
+
+    private func contentTargetInFinderRow(_ row: AXUIElement) -> HoverTarget? {
+        if let url = urlAttribute(row, "AXURL"), let target = makeContentTarget(from: url) {
+            return target
+        }
+        guard let cells = childrenAttribute(row) else { return nil }
+        for cell in cells {
+            if let url = urlAttribute(cell, "AXURL"), let target = makeContentTarget(from: url) {
+                return target
+            }
+            for child in childrenAttribute(cell) ?? [] {
+                if let url = urlAttribute(child, "AXURL"), let target = makeContentTarget(from: url) {
+                    return target
+                }
+                for sub in childrenAttribute(child) ?? [] {
+                    if let url = urlAttribute(sub, "AXURL"), let target = makeContentTarget(from: url) {
+                        return target
+                    }
+                }
             }
         }
         return nil
@@ -210,7 +255,7 @@ final class SystemTargetResolver {
 
     // MARK: - 其他界面元素
 
-    private func makeOtherTarget(chain: [AXUIElement], point: CGPoint) -> HoverTarget {
+    private func makeOtherTarget(chain: [AXUIElement], point: CGPoint) -> HoverTarget? {
         let identity = Self.preferredIdentityRoles.lazy.compactMap { role in
             chain.first(where: { self.stringAttribute($0, kAXRoleAttribute) == role })
         }.first ?? chain.first
@@ -218,6 +263,7 @@ final class SystemTargetResolver {
         guard let element = identity else {
             return HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "other:\(Int(point.x)),\(Int(point.y))")
         }
+        guard isEnabled(element) else { return nil }
         let role = stringAttribute(element, kAXRoleAttribute) ?? "AXElement"
         let label = (stringAttribute(element, "AXDescription")
             ?? stringAttribute(element, kAXTitleAttribute)

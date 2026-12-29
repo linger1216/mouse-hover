@@ -58,22 +58,36 @@ final class HoverStateMachineTests: XCTestCase {
         XCTAssertNil(machine.timerFired(at: 100.5))
     }
 
-    func testCooldownBlocksImmediateSecondTarget() {
+    func testDifferentTargetNotBlockedByCooldown() {
         var machine = makeMachine()
         _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
         XCTAssertEqual(machine.timerFired(at: 100.3), .fire(file))
 
-        // 立刻移动到另一个目标：冷却期内不调度
+        // 立刻移动到另一个目标：不同目标不受冷却限制，可立即按悬停延迟触发
         XCTAssertEqual(machine.handle(.mouseOffTarget(now: 100.35)), [.cancel])
-        XCTAssertEqual(machine.handle(.mouseOnTarget(folder, modifiersSatisfied: true, now: 100.4)), [])
+        XCTAssertEqual(
+            machine.handle(.mouseOnTarget(folder, modifiersSatisfied: true, now: 100.4)),
+            [.schedule(deadline: 100.7, target: folder)]
+        )
+        XCTAssertEqual(machine.timerFired(at: 100.7), .fire(folder))
+    }
+
+    func testSameTargetReentryBlockedByCooldown() {
+        var machine = makeMachine()
+        _ = machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100))
+        XCTAssertEqual(machine.timerFired(at: 100.3), .fire(file))
+
+        // 同一目标在冷却期内重新进入：不调度
+        _ = machine.handle(.mouseOffTarget(now: 100.35))
+        XCTAssertEqual(machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100.4)), [])
         XCTAssertNil(machine.timerFired(at: 101.0))
 
-        // 冷却结束后再次移动/悬停可调度（同一目标上鼠标事件触发补启动）
+        // 冷却结束后的事件可重新调度
         XCTAssertEqual(
-            machine.handle(.mouseOnTarget(folder, modifiersSatisfied: true, now: 101.5)),
-            [.schedule(deadline: 101.8, target: folder)]
+            machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 101.5)),
+            [.schedule(deadline: 101.8, target: file)]
         )
-        XCTAssertEqual(machine.timerFired(at: 101.8), .fire(folder))
+        XCTAssertEqual(machine.timerFired(at: 101.8), .fire(file))
     }
 
     func testSameTargetDoesNotRefireUntilLeave() {

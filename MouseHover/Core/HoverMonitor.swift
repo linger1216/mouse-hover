@@ -11,6 +11,7 @@ final class HoverMonitor {
     private static let axMinDispatchInterval: TimeInterval = 0.025
     private static let settleInterval: TimeInterval = 0.1
     private static let movementThreshold: CGFloat = 1.5
+    private static let autoRepeatInterval: TimeInterval = 0.4
 
     private let store: SettingsStore
     private let resolver = SystemTargetResolver()
@@ -26,6 +27,10 @@ final class HoverMonitor {
     private var settleWork: DispatchWorkItem?
     private var settleGeneration = 0
     private var lastMousePoint: CGPoint?
+    private var repeatWork: DispatchWorkItem?
+    private var repeatGeneration = 0
+    private var repeatTarget: HoverTarget?
+    private var repeatPoint: CGPoint = .zero
 
     private struct ResolveCache {
         let point: CGPoint
@@ -69,6 +74,7 @@ final class HoverMonitor {
     func stop() {
         cancelTimer()
         cancelSettle()
+        cancelRepeat()
         if let observer = activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             activationObserver = nil
@@ -143,6 +149,7 @@ final class HoverMonitor {
             handleMouseMotion(at: event.location, now: now)
         case .leftMouseDown, .leftMouseDragged:
             cancelSettle()
+            cancelRepeat()
             apply(machine.handle(.dragBegan(now: now)))
         case .leftMouseUp:
             handleMouseMotion(at: event.location, now: now)
@@ -152,6 +159,7 @@ final class HoverMonitor {
                 let point = CGEvent(source: nil)?.location ?? event.location
                 evaluate(at: point, flags: event.flags, now: now)
             } else {
+                cancelRepeat()
                 apply(machine.handle(.modifiers(satisfied: false, now: now)))
             }
         default:
@@ -168,6 +176,13 @@ final class HoverMonitor {
             return
         }
         lastMousePoint = point
+        cancelRepeat()
+        // 滑动开始：作废仍在飞行中的旧位置 AX 查询结果，避免旧目标在光标移走后生效
+        resolveGeneration += 1
+        queuedResolve = nil
+        resolveThrottleWork?.cancel()
+        resolveThrottleWork = nil
+        lastResolve = nil
         apply(machine.handle(.motionBegan(now: now)))
 
         cancelSettle()
@@ -192,6 +207,7 @@ final class HoverMonitor {
 
     private func handleAppActivation(bundleID: String?) {
         // 前台 App 切换时取消任何待触发状态；新 App 是否在生效列表由下次移动/评估判断。
+        cancelRepeat()
         apply(machine.handle(.mouseOffTarget(now: Self.uptime())))
         lastResolve = nil
     }
@@ -271,7 +287,7 @@ final class HoverMonitor {
     }
 
     private func applyResolved(_ resolved: HoverTarget?, now: TimeInterval) {
-        Self.logger.debug("applyResolved kind=\(resolved.map { String(describing: $0.kind) } ?? "nil") id=\(resolved?.identifier ?? "-") path=\(resolved?.path ?? "")")
+        Self.logger.debug("applyResolved kind=\(resolved.map { String(describing: $0.kind) } ?? "nil", privacy: .public) id=\(resolved?.identifier ?? "-", privacy: .public) path=\(resolved?.path ?? "", privacy: .public)")
         guard store.enabled, effectiveFrontmostBundleID() != nil, !isLeftMouseButtonDown() else {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
@@ -321,11 +337,14 @@ final class HoverMonitor {
 
         case let .fire(target):
             cancelTimer()
-            Self.logger.debug("触发目标: kind=\(String(describing: target.kind)) id=\(target.identifier ?? "-") path=\(target.path, privacy: .public)")
+            Self.logger.debug("触发目标: kind=\(String(describing: target.kind), privacy: .public) id=\(target.identifier ?? "-", privacy: .public) path=\(target.path, privacy: .public)")
             guard effectiveFrontmostBundleID() != nil else { return }
             let point = CGEvent(source: nil)?.location ?? .zero
             let plan = ActionPlanner.plan(target: target, actions: store.targetActions)
             opener.perform(plan: plan, at: point)
+            if target.autoRepeat {
+                scheduleAutoRepeat(for: target, at: point)
+            }
         }
     }
 
@@ -333,6 +352,69 @@ final class HoverMonitor {
         timerGeneration += 1
         timerWork?.cancel()
         timerWork = nil
+    }
+
+    // MARK: - 自动重复（返回/前进按钮）
+
+    private func cancelRepeat() {
+        repeatGeneration += 1
+        repeatWork?.cancel()
+        repeatWork = nil
+        repeatTarget = nil
+    }
+
+    private func scheduleAutoRepeat(for target: HoverTarget, at point: CGPoint) {
+        cancelRepeat()
+        repeatTarget = target
+        repeatPoint = point
+        repeatGeneration += 1
+        let generation = repeatGeneration
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.repeatGeneration == generation else { return }
+            self.repeatWork = nil
+            self.performAutoRepeat(generation: generation)
+        }
+        repeatWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.autoRepeatInterval, execute: work)
+    }
+
+    private func performAutoRepeat(generation: Int) {
+        guard let target = repeatTarget,
+              store.enabled,
+              let bundleID = effectiveFrontmostBundleID(),
+              !isLeftMouseButtonDown()
+        else {
+            cancelRepeat()
+            return
+        }
+        let currentPoint = CGEvent(source: nil)?.location ?? repeatPoint
+        guard hypot(currentPoint.x - repeatPoint.x, currentPoint.y - repeatPoint.y) < 2 else {
+            cancelRepeat()
+            return
+        }
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        guard TriggerKeyMatcher.isSatisfied(required: store.triggerModifiers, flags: flags) else {
+            cancelRepeat()
+            return
+        }
+        let point = repeatPoint
+        axQueue.async { [weak self] in
+            let resolved = self?.resolver.resolve(at: point, frontmostBundleID: bundleID)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.repeatGeneration == generation else { return }
+                guard let resolved,
+                      resolved == target,
+                      resolved.autoRepeat,
+                      self.effectiveFrontmostBundleID() == bundleID,
+                      self.passesFilter(resolved)
+                else {
+                    self.cancelRepeat()
+                    return
+                }
+                self.opener.perform(plan: ActionPlanner.plan(target: resolved, actions: self.store.targetActions), at: point)
+                self.scheduleAutoRepeat(for: resolved, at: point)
+            }
+        }
     }
 
     private func timerDidFire() {
@@ -354,6 +436,7 @@ final class HoverMonitor {
     private func settingsDidChange() {
         machine.updateConfiguration(Self.configuration(from: store))
         cancelSettle()
+        cancelRepeat()
         if let action = machine.resetPending() {
             apply(action)
         } else {

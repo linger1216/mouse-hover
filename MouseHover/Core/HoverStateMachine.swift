@@ -12,12 +12,21 @@ struct HoverTarget: Equatable, Hashable {
     let isDirectory: Bool
     let kind: HoverTargetKind
     let identifier: String?
+    /// 光标保持不动时是否自动重复（例如 Finder 的返回/前进按钮）。
+    let autoRepeat: Bool
 
-    init(path: String, isDirectory: Bool, kind: HoverTargetKind? = nil, identifier: String? = nil) {
+    init(
+        path: String,
+        isDirectory: Bool,
+        kind: HoverTargetKind? = nil,
+        identifier: String? = nil,
+        autoRepeat: Bool = false
+    ) {
         self.path = path
         self.isDirectory = isDirectory
         self.kind = kind ?? (isDirectory ? .folder : .file)
         self.identifier = identifier
+        self.autoRepeat = autoRepeat
     }
 }
 
@@ -51,6 +60,7 @@ struct HoverStateMachine {
     private(set) var pendingTarget: HoverTarget?
     private(set) var timerStart: TimeInterval?
     private(set) var firedTarget: HoverTarget?
+    private(set) var lastFiredTarget: HoverTarget?
     private(set) var cooldownUntil: TimeInterval = -.infinity
 
     init(config: Configuration = Configuration()) {
@@ -81,11 +91,12 @@ struct HoverStateMachine {
         guard let target = pendingTarget,
               let start = timerStart,
               firedTarget != target,
-              now >= cooldownUntil,
+              canFire(target: target, now: now),
               now + 0.05 >= start + config.hoverDelay
         else { return nil }
         cooldownUntil = now + config.cooldown
         firedTarget = target
+        lastFiredTarget = target
         timerStart = nil
         return .fire(target)
     }
@@ -119,8 +130,13 @@ struct HoverStateMachine {
         return []
     }
 
+    private func canFire(target: HoverTarget, now: TimeInterval) -> Bool {
+        // 冷却期只限制同一目标；移动到不同目标可立即按悬停延迟触发。
+        now >= cooldownUntil || lastFiredTarget != target
+    }
+
     private mutating func startTimerIfNeeded(target: HoverTarget, satisfied: Bool, now: TimeInterval) -> [Action] {
-        guard satisfied, firedTarget != target, now >= cooldownUntil else { return [] }
+        guard satisfied, firedTarget != target, canFire(target: target, now: now) else { return [] }
         timerStart = now
         return [.schedule(deadline: now + config.hoverDelay, target: target)]
     }
