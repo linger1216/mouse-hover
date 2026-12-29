@@ -27,15 +27,3 @@ enum TriggerAction: String, CaseIterable, Codable {
         }
     }
 }
-
-enum MonitoredApp: String, CaseIterable, Codable {
-    case finder = "com.apple.finder"
-
-    var bundleIdentifier: String { rawValue }
-
-    func displayName(_ language: AppLanguage) -> String {
-        switch self {
-        case .finder: return language.text("访达", "Finder")
-        }
-    }
-}

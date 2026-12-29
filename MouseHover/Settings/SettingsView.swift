@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// 设置窗口（纯 AppKit，无 SwiftUI 重框架依赖，支持中英文切换）。
 final class SettingsViewController: NSViewController, NSTextFieldDelegate {
@@ -28,12 +29,11 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     private var customDelayErrorLabel: NSTextField!
 
     private var actionPopup: NSPopUpButton!
-    private var monitoredPopup: NSPopUpButton!
+    private var effectiveAppsStack: NSStackView!
+    private var effectiveAppsEmptyWarning: NSTextField!
     private var openFilesCheckbox: NSButton!
     private var openFoldersCheckbox: NSButton!
-    private var openSidebarCheckbox: NSButton!
-    private var openPathBarCheckbox: NSButton!
-    private var openNavCheckbox: NSButton!
+    private var openOtherCheckbox: NSButton!
     private var extensionsField: NSTextField!
 
     private var launchCheckbox: NSButton!
@@ -171,38 +171,51 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         actionPopup.target = self
         actionPopup.action = #selector(triggerActionChanged)
         let actionHint = captionLabel(lang.text(
-            "双击：打开文件（默认应用）或在当前 Finder 窗口进入文件夹；右键：在鼠标位置弹出 Finder 右键菜单。",
-            "Double-click: open the file (default app) or enter the folder in the current Finder window. Right-click: show the Finder context menu at the cursor."
+            "双击模式：文件/文件夹执行双击（Finder 内容区文件用默认应用打开、文件夹在当前窗口进入；其他 App 发送合成双击）；其他界面元素执行单击。右键模式：所有目标发送合成右键。",
+            "Double-click mode: files/folders get a double-click (Finder files open in the default app, Finder folders enter in the current window; other apps receive a synthetic double-click); other UI elements get a single click. Right-click mode: all targets receive a synthetic right-click."
         ))
         addSection(to: stack, title: lang.text("触发动作", "Trigger Action"), views: [
             row([NSTextField(labelWithString: lang.text("悬停后动作", "Action on trigger")), actionPopup]),
             actionHint
         ])
 
-        // 检测进程
-        monitoredPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-        monitoredPopup.addItems(withTitles: MonitoredApp.allCases.map { $0.displayName(lang) })
-        monitoredPopup.target = self
-        monitoredPopup.action = #selector(monitoredAppChanged)
-        let monitoredHint = captionLabel(lang.text(
-            "仅当该应用位于前台时触发；当前仅支持访达。",
-            "Triggers only when this app is frontmost; only Finder is supported for now."
+        // 生效 App（多选）
+        effectiveAppsStack = NSStackView()
+        effectiveAppsStack.orientation = .vertical
+        effectiveAppsStack.alignment = .leading
+        effectiveAppsStack.spacing = 4
+        effectiveAppsStack.translatesAutoresizingMaskIntoConstraints = false
+        effectiveAppsStack.widthAnchor.constraint(equalToConstant: 540).isActive = true
+        effectiveAppsEmptyWarning = captionLabel(
+            lang.text("未选择任何 App，MouseHover 不会触发。", "No apps selected; MouseHover will not trigger."),
+            color: .systemOrange
+        )
+        let addAppButton = NSButton(
+            title: lang.text("添加 App…", "Add App…"),
+            target: self,
+            action: #selector(addApps)
+        )
+        let addRunningAppButton = NSButton(
+            title: lang.text("添加运行中的 App…", "Add Running App…"),
+            target: self,
+            action: #selector(showRunningAppsMenu(_:))
+        )
+        let appHint = captionLabel(lang.text(
+            "仅当前台 App 在生效列表中时触发；可多选 App（默认仅访达）。未选择任何 App 时不触发。",
+            "Triggers only when the frontmost app is in this list; multiple apps are supported (Finder by default). No apps selected means no triggers."
         ))
-        addSection(to: stack, title: lang.text("检测进程", "Monitored Process"), views: [
-            row([NSTextField(labelWithString: lang.text("检测进程", "Monitored app")), monitoredPopup]),
-            monitoredHint
+        addSection(to: stack, title: lang.text("生效 App", "Effective Apps"), views: [
+            effectiveAppsStack,
+            effectiveAppsEmptyWarning,
+            row([addAppButton, addRunningAppButton]),
+            appHint
         ])
 
         // 打开目标（复选框）
         openFilesCheckbox = checkbox(lang.text("文件", "Files"), action: #selector(targetOptionChanged))
         openFoldersCheckbox = checkbox(lang.text("文件夹", "Folders"), action: #selector(targetOptionChanged))
-        openSidebarCheckbox = checkbox(
-            lang.text("边栏项目（个人收藏、位置、标签）", "Sidebar items (Favorites, Locations, Tags)"),
-            action: #selector(targetOptionChanged)
-        )
-        openPathBarCheckbox = checkbox(lang.text("路径栏项目", "Path bar items"), action: #selector(targetOptionChanged))
-        openNavCheckbox = checkbox(
-            lang.text("工具栏导航按钮（返回/前进）", "Toolbar navigation buttons (Back/Forward)"),
+        openOtherCheckbox = checkbox(
+            lang.text("其他界面元素（按钮、链接、边栏、路径栏等）", "Other UI elements (buttons, links, sidebar, path bar, etc.)"),
             action: #selector(targetOptionChanged)
         )
         extensionsField = NSTextField()
@@ -213,8 +226,8 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         extensionsField.widthAnchor.constraint(equalToConstant: 500).isActive = true
         extensionsField.delegate = self
         let targetHint = captionLabel(lang.text(
-            "勾选允许悬停触发的 Finder 目标：双击动作会打开文件、在当前 Finder 窗口进入文件夹、点击边栏/路径栏/返回前进按钮；右键动作在光标位置弹出菜单。",
-            "Choose which Finder targets may trigger on hover. Double-click opens files, enters folders in the current Finder window, or clicks sidebar/path bar/back-forward controls; right-click shows the menu at the cursor."
+            "任何位置均可触发：检测为文件/文件夹时执行双击（Finder 内容区文件夹仍在当前窗口进入），其他界面元素执行单击；右键模式全部执行右键。",
+            "Anywhere can trigger: detected files/folders get a double-click (Finder content folders still enter in the current window), other UI elements get a single click; right-click mode right-clicks everything."
         ))
         let extensionHint = captionLabel(lang.text(
             "文件后缀过滤仅对文件生效；逗号或空格分隔，大小写与点号不敏感；留空表示所有文件。",
@@ -224,9 +237,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             openFilesCheckbox,
             extensionsField,
             openFoldersCheckbox,
-            openSidebarCheckbox,
-            openPathBarCheckbox,
-            openNavCheckbox,
+            openOtherCheckbox,
             targetHint,
             extensionHint
         ])
@@ -307,6 +318,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         refreshTriggerUI()
         refreshDelayUI()
         refreshActionUI()
+        refreshEffectiveAppsUI()
         refreshTargetUI()
         refreshLaunchUI()
         refreshPermissionUI()
@@ -362,17 +374,90 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         if let actionIndex = TriggerAction.allCases.firstIndex(of: store.triggerAction) {
             actionPopup.selectItem(at: actionIndex)
         }
-        if let appIndex = MonitoredApp.allCases.firstIndex(of: store.monitoredApp) {
-            monitoredPopup.selectItem(at: appIndex)
+    }
+
+    private func refreshEffectiveAppsUI() {
+        effectiveAppsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (index, bundleID) in store.effectiveBundleIDs.enumerated() {
+            let rowView = makeAppRow(bundleID: bundleID, index: index)
+            effectiveAppsStack.addArrangedSubview(rowView)
+            rowView.widthAnchor.constraint(equalTo: effectiveAppsStack.widthAnchor).isActive = true
         }
+        effectiveAppsEmptyWarning.isHidden = !store.effectiveBundleIDs.isEmpty
+    }
+
+    private func makeAppRow(bundleID: String, index: Int) -> NSView {
+        let appURL = Self.applicationURL(forBundleID: bundleID)
+        let icon = NSImageView()
+        if let appURL {
+            icon.image = NSWorkspace.shared.icon(forFile: appURL.path)
+        } else {
+            icon.image = NSImage(named: NSImage.applicationIconName)
+        }
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 22).isActive = true
+
+        let name = Self.applicationName(forBundleID: bundleID, url: appURL) ?? bundleID
+        let nameLabel = NSTextField(labelWithString: name)
+        nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        nameLabel.lineBreakMode = .byTruncatingTail
+        let idLabel = NSTextField(labelWithString: bundleID)
+        idLabel.font = .systemFont(ofSize: 10)
+        idLabel.textColor = .secondaryLabelColor
+        idLabel.lineBreakMode = .byTruncatingMiddle
+
+        let labels = NSStackView(views: [nameLabel, idLabel])
+        labels.orientation = .vertical
+        labels.alignment = .leading
+        labels.spacing = 1
+
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+
+        let removeButton = NSButton(
+            title: lang.text("移除", "Remove"),
+            target: self,
+            action: #selector(removeEffectiveApp(_:))
+        )
+        removeButton.bezelStyle = .rounded
+        removeButton.controlSize = .small
+        removeButton.tag = index
+
+        let rowView = NSStackView(views: [icon, labels, spacer, removeButton])
+        rowView.orientation = .horizontal
+        rowView.alignment = .centerY
+        rowView.spacing = 8
+        return rowView
+    }
+
+    private static var excludedBundleIDs: Set<String> {
+        var ids: Set<String> = ["com.apple.loginwindow", "com.mousehover.app"]
+        if let selfID = Bundle.main.bundleIdentifier {
+            ids.insert(selfID)
+        }
+        return ids
+    }
+
+    private static func applicationURL(forBundleID bundleID: String) -> URL? {
+        if bundleID == "com.apple.finder" {
+            return URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+        }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+    }
+
+    private static func applicationName(forBundleID bundleID: String, url: URL?) -> String? {
+        guard let url, let bundle = Bundle(url: url) else { return nil }
+        return (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? bundleID
     }
 
     private func refreshTargetUI() {
         openFilesCheckbox.state = store.openFiles ? .on : .off
         openFoldersCheckbox.state = store.openFolders ? .on : .off
-        openSidebarCheckbox.state = store.openSidebarItems ? .on : .off
-        openPathBarCheckbox.state = store.openPathBarItems ? .on : .off
-        openNavCheckbox.state = store.openNavigationButtons ? .on : .off
+        openOtherCheckbox.state = store.openOtherElements ? .on : .off
         extensionsField.isEnabled = store.openFiles
     }
 
@@ -461,19 +546,76 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         refreshActionUI()
     }
 
-    @objc private func monitoredAppChanged() {
-        let index = monitoredPopup.indexOfSelectedItem
-        guard MonitoredApp.allCases.indices.contains(index) else { return }
-        store.monitoredApp = MonitoredApp.allCases[index]
-        refreshActionUI()
+    @objc private func addApps() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.message = lang.text("选择要生效的 App（可多选）", "Choose apps where MouseHover is active (multiple selection)")
+        guard panel.runModal() == .OK else { return }
+        addBundleIDs(panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier })
+    }
+
+    @objc private func showRunningAppsMenu(_ sender: NSButton) {
+        let menu = NSMenu()
+        let excluded = Self.excludedBundleIDs.union(store.effectiveBundleIDs)
+        let apps = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular }
+            .compactMap { app -> (String, String)? in
+                guard let id = app.bundleIdentifier, !excluded.contains(id) else { return nil }
+                return (id, app.localizedName ?? id)
+            }
+            .sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending }
+
+        if apps.isEmpty {
+            let item = NSMenuItem(
+                title: lang.text("没有可添加的运行中 App", "No running apps to add"),
+                action: nil,
+                keyEquivalent: ""
+            )
+            item.isEnabled = false
+            menu.addItem(item)
+        } else {
+            for (id, name) in apps {
+                let item = NSMenuItem(title: name, action: #selector(addRunningAppChosen(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = id
+                menu.addItem(item)
+            }
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc private func addRunningAppChosen(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        addBundleIDs([id])
+    }
+
+    private func addBundleIDs(_ ids: [String]) {
+        var updated = store.effectiveBundleIDs
+        let excluded = Self.excludedBundleIDs
+        for id in ids where !id.isEmpty && !excluded.contains(id) && !updated.contains(id) {
+            updated.append(id)
+        }
+        if updated != store.effectiveBundleIDs {
+            store.effectiveBundleIDs = updated
+        }
+        refreshEffectiveAppsUI()
+    }
+
+    @objc private func removeEffectiveApp(_ sender: NSButton) {
+        guard store.effectiveBundleIDs.indices.contains(sender.tag) else { return }
+        var updated = store.effectiveBundleIDs
+        updated.remove(at: sender.tag)
+        store.effectiveBundleIDs = updated
+        refreshEffectiveAppsUI()
     }
 
     @objc private func targetOptionChanged() {
         store.openFiles = openFilesCheckbox.state == .on
         store.openFolders = openFoldersCheckbox.state == .on
-        store.openSidebarItems = openSidebarCheckbox.state == .on
-        store.openPathBarItems = openPathBarCheckbox.state == .on
-        store.openNavigationButtons = openNavCheckbox.state == .on
+        store.openOtherElements = openOtherCheckbox.state == .on
         refreshTargetUI()
     }
 

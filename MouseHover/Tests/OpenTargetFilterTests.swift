@@ -10,19 +10,16 @@ final class OpenTargetFilterTests: XCTestCase {
         HoverTarget(path: path, isDirectory: true)
     }
 
-    private func chrome(_ kind: HoverTargetKind) -> HoverTarget {
-        HoverTarget(path: "", isDirectory: false, kind: kind, identifier: "test")
+    private func other() -> HoverTarget {
+        HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "other:test")
     }
 
     func testFilesAndFoldersIndependentCheckboxes() {
         var options = OpenTargetOptions()
-        options.openFiles = true
-        options.openFolders = true
         XCTAssertTrue(OpenTargetFilter.shouldOpen(target: file(), options: options))
         XCTAssertTrue(OpenTargetFilter.shouldOpen(target: folder(), options: options))
 
         options.openFiles = false
-        options.openFolders = true
         XCTAssertFalse(OpenTargetFilter.shouldOpen(target: file(), options: options))
         XCTAssertTrue(OpenTargetFilter.shouldOpen(target: folder(), options: options))
 
@@ -35,6 +32,13 @@ final class OpenTargetFilterTests: XCTestCase {
         options.openFolders = false
         XCTAssertFalse(OpenTargetFilter.shouldOpen(target: file(), options: options))
         XCTAssertFalse(OpenTargetFilter.shouldOpen(target: folder(), options: options))
+    }
+
+    func testOtherElementsCheckbox() {
+        var options = OpenTargetOptions()
+        XCTAssertTrue(OpenTargetFilter.shouldOpen(target: other(), options: options))
+        options.openOtherElements = false
+        XCTAssertFalse(OpenTargetFilter.shouldOpen(target: other(), options: options))
     }
 
     func testEmptyExtensionsMatchesAllFiles() {
@@ -71,36 +75,13 @@ final class OpenTargetFilterTests: XCTestCase {
         XCTAssertTrue(OpenTargetFilter.shouldOpen(target: folder(), options: options))
     }
 
-    func testSidebarItemsCheckbox() {
+    func testOtherElementsUnaffectedByFileExtensionFilter() {
         var options = OpenTargetOptions()
-        XCTAssertFalse(OpenTargetFilter.shouldOpen(target: chrome(.sidebarItem), options: options))
-        options.openSidebarItems = true
-        XCTAssertTrue(OpenTargetFilter.shouldOpen(target: chrome(.sidebarItem), options: options))
-    }
-
-    func testPathBarItemsCheckbox() {
-        var options = OpenTargetOptions()
-        XCTAssertFalse(OpenTargetFilter.shouldOpen(target: chrome(.pathBarItem), options: options))
-        options.openPathBarItems = true
-        XCTAssertTrue(OpenTargetFilter.shouldOpen(target: chrome(.pathBarItem), options: options))
-    }
-
-    func testNavigationButtonsCheckbox() {
-        var options = OpenTargetOptions()
-        XCTAssertFalse(OpenTargetFilter.shouldOpen(target: chrome(.navigationButton), options: options))
-        options.openNavigationButtons = true
-        XCTAssertTrue(OpenTargetFilter.shouldOpen(target: chrome(.navigationButton), options: options))
-    }
-
-    func testChromeTargetsUnaffectedByFileExtensionFilter() {
-        var options = OpenTargetOptions()
-        options.openSidebarItems = true
-        options.openPathBarItems = true
-        options.openNavigationButtons = true
+        options.openOtherElements = true
+        options.openFiles = false
+        options.openFolders = false
         options.fileExtensions = ["pdf"]
-        XCTAssertTrue(OpenTargetFilter.shouldOpen(target: chrome(.sidebarItem), options: options))
-        XCTAssertTrue(OpenTargetFilter.shouldOpen(target: chrome(.pathBarItem), options: options))
-        XCTAssertTrue(OpenTargetFilter.shouldOpen(target: chrome(.navigationButton), options: options))
+        XCTAssertTrue(OpenTargetFilter.shouldOpen(target: other(), options: options))
     }
 
     func testParseExtensionsFromText() {

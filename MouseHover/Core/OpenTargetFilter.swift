@@ -1,12 +1,10 @@
 import Foundation
 
-/// 打开目标配置（复选框）：文件、文件夹、边栏项目、路径栏项目、工具栏导航按钮。
+/// 打开目标配置（复选框）：文件、文件夹、其他界面元素。
 struct OpenTargetOptions: Equatable {
     var openFiles: Bool = true
     var openFolders: Bool = true
-    var openSidebarItems: Bool = false
-    var openPathBarItems: Bool = false
-    var openNavigationButtons: Bool = false
+    var openOtherElements: Bool = true
     var fileExtensions: [String] = []
 }
 
@@ -40,12 +38,8 @@ enum OpenTargetFilter {
             )
         case .folder:
             return options.openFolders
-        case .sidebarItem:
-            return options.openSidebarItems
-        case .pathBarItem:
-            return options.openPathBarItems
-        case .navigationButton:
-            return options.openNavigationButtons
+        case .other:
+            return options.openOtherElements
         }
     }
 

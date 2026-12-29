@@ -3,7 +3,7 @@ import ApplicationServices
 import CoreGraphics
 import os
 
-/// 事件驱动的悬停监听器：CGEventTap(listenOnly) + Finder AX 解析 + 可取消定时器。
+/// 事件驱动的悬停监听器：CGEventTap(listenOnly) + 通用 AX 目标解析 + 可取消定时器。
 final class HoverMonitor {
     private static let logger = Logger(subsystem: "com.mousehover.app", category: "HoverMonitor")
     private static let axCacheInterval: TimeInterval = 0.15
@@ -13,7 +13,7 @@ final class HoverMonitor {
     private static let movementThreshold: CGFloat = 1.5
 
     private let store: SettingsStore
-    private let resolver = FinderElementResolver()
+    private let resolver = SystemTargetResolver()
     private let opener = OpenActionService()
     private let axQueue = DispatchQueue(label: "com.mousehover.ax", qos: .userInteractive)
     private var machine: HoverStateMachine
@@ -30,12 +30,13 @@ final class HoverMonitor {
     private struct ResolveCache {
         let point: CGPoint
         let time: TimeInterval
+        let bundleID: String
         let target: HoverTarget?
     }
     private var lastResolve: ResolveCache?
     private var resolveGeneration = 0
     private var resolveInFlight = false
-    private var queuedResolve: (point: CGPoint, time: TimeInterval, generation: Int)?
+    private var queuedResolve: (point: CGPoint, time: TimeInterval, generation: Int, bundleID: String)?
     private var resolveThrottleWork: DispatchWorkItem?
     private var lastAXDispatchTime: TimeInterval = 0
 
@@ -190,8 +191,9 @@ final class HoverMonitor {
     }
 
     private func handleAppActivation(bundleID: String?) {
-        guard bundleID != store.monitoredApp.bundleIdentifier else { return }
+        // 前台 App 切换时取消任何待触发状态；新 App 是否在生效列表由下次移动/评估判断。
         apply(machine.handle(.mouseOffTarget(now: Self.uptime())))
+        lastResolve = nil
     }
 
     // MARK: - 评估与 AX 解析
@@ -201,7 +203,7 @@ final class HoverMonitor {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
-        guard isMonitoredAppFrontmost() else {
+        guard let bundleID = effectiveFrontmostBundleID() else {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
@@ -215,6 +217,7 @@ final class HoverMonitor {
         }
 
         if let cache = lastResolve,
+           cache.bundleID == bundleID,
            hypot(point.x - cache.point.x, point.y - cache.point.y) < Self.axCachePointTolerance,
            now - cache.time < Self.axCacheInterval
         {
@@ -223,7 +226,7 @@ final class HoverMonitor {
         }
 
         resolveGeneration += 1
-        queuedResolve = (point, now, resolveGeneration)
+        queuedResolve = (point, now, resolveGeneration, bundleID)
         scheduleResolveIfIdle()
     }
 
@@ -253,13 +256,13 @@ final class HoverMonitor {
 
         axQueue.async { [weak self] in
             guard let self else { return }
-            let target = self.resolver.resolve(at: request.point)
+            let target = self.resolver.resolve(at: request.point, frontmostBundleID: request.bundleID)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.resolveInFlight = false
                 if request.generation == self.resolveGeneration {
                     let now = Self.uptime()
-                    self.lastResolve = ResolveCache(point: request.point, time: now, target: target)
+                    self.lastResolve = ResolveCache(point: request.point, time: now, bundleID: request.bundleID, target: target)
                     self.applyResolved(target, now: now)
                 }
                 self.scheduleResolveIfIdle()
@@ -269,7 +272,7 @@ final class HoverMonitor {
 
     private func applyResolved(_ resolved: HoverTarget?, now: TimeInterval) {
         Self.logger.debug("applyResolved kind=\(resolved.map { String(describing: $0.kind) } ?? "nil") id=\(resolved?.identifier ?? "-") path=\(resolved?.path ?? "")")
-        guard store.enabled, isMonitoredAppFrontmost(), !isLeftMouseButtonDown() else {
+        guard store.enabled, effectiveFrontmostBundleID() != nil, !isLeftMouseButtonDown() else {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
@@ -319,15 +322,10 @@ final class HoverMonitor {
         case let .fire(target):
             cancelTimer()
             Self.logger.debug("触发目标: kind=\(String(describing: target.kind)) id=\(target.identifier ?? "-") path=\(target.path, privacy: .public)")
-            guard isMonitoredAppFrontmost() else { return }
+            guard let bundleID = effectiveFrontmostBundleID() else { return }
             let point = CGEvent(source: nil)?.location ?? .zero
-            switch target.kind {
-            case .file, .folder:
-                let url = URL(fileURLWithPath: target.path)
-                opener.perform(action: store.triggerAction, url: url, isDirectory: target.isDirectory, at: point)
-            case .sidebarItem, .pathBarItem, .navigationButton:
-                opener.performChrome(action: store.triggerAction, at: point)
-            }
+            let plan = ActionPlanner.plan(action: store.triggerAction, target: target, frontmostBundleID: bundleID)
+            opener.perform(plan: plan, target: target, at: point)
         }
     }
 
@@ -339,7 +337,11 @@ final class HoverMonitor {
 
     private func timerDidFire() {
         let now = Self.uptime()
-        if let pending = machine.pendingTarget, !FileManager.default.fileExists(atPath: pending.path) {
+        if let pending = machine.pendingTarget,
+           pending.kind != .other,
+           !pending.path.isEmpty,
+           !FileManager.default.fileExists(atPath: pending.path)
+        {
             Self.logger.info("目标已不存在，取消触发: \(pending.path, privacy: .public)")
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
@@ -373,8 +375,17 @@ final class HoverMonitor {
         ProcessInfo.processInfo.systemUptime
     }
 
-    private func isMonitoredAppFrontmost() -> Bool {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == store.monitoredApp.bundleIdentifier
+    private static let excludedBundleIDs: Set<String> = ["com.apple.loginwindow"]
+
+    /// 当前前台 App 命中生效范围时返回其 bundleIdentifier。
+    private func effectiveFrontmostBundleID() -> String? {
+        guard let frontmost = NSWorkspace.shared.frontmostApplication,
+              let bundleID = frontmost.bundleIdentifier,
+              bundleID != Bundle.main.bundleIdentifier,
+              !Self.excludedBundleIDs.contains(bundleID),
+              store.effectiveBundleIDs.contains(bundleID)
+        else { return nil }
+        return bundleID
     }
 
     private func isLeftMouseButtonDown() -> Bool {

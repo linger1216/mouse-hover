@@ -13,13 +13,15 @@ final class SettingsStore {
         static let legacyOpenTarget = "openTarget"
         static let openFiles = "openFiles"
         static let openFolders = "openFolders"
-        static let openSidebarItems = "openSidebarItems"
-        static let openPathBarItems = "openPathBarItems"
-        static let openNavigationButtons = "openNavigationButtons"
+        static let openOtherElements = "openOtherElements"
+        static let legacyOpenSidebarItems = "openSidebarItems"
+        static let legacyOpenPathBarItems = "openPathBarItems"
+        static let legacyOpenNavigationButtons = "openNavigationButtons"
         static let fileExtensions = "fileExtensions"
         static let launchAtLogin = "launchAtLogin"
         static let triggerAction = "triggerAction"
-        static let monitoredApp = "monitoredApp"
+        static let effectiveBundleIDs = "effectiveBundleIDs"
+        static let legacyMonitoredApp = "monitoredApp"
         static let language = "language"
     }
 
@@ -70,26 +72,10 @@ final class SettingsStore {
         }
     }
 
-    var openSidebarItems: Bool {
+    var openOtherElements: Bool {
         didSet {
-            guard !isLoading, openSidebarItems != oldValue else { return }
-            defaults.set(openSidebarItems, forKey: Key.openSidebarItems)
-            notifyChange()
-        }
-    }
-
-    var openPathBarItems: Bool {
-        didSet {
-            guard !isLoading, openPathBarItems != oldValue else { return }
-            defaults.set(openPathBarItems, forKey: Key.openPathBarItems)
-            notifyChange()
-        }
-    }
-
-    var openNavigationButtons: Bool {
-        didSet {
-            guard !isLoading, openNavigationButtons != oldValue else { return }
-            defaults.set(openNavigationButtons, forKey: Key.openNavigationButtons)
+            guard !isLoading, openOtherElements != oldValue else { return }
+            defaults.set(openOtherElements, forKey: Key.openOtherElements)
             notifyChange()
         }
     }
@@ -118,10 +104,11 @@ final class SettingsStore {
         }
     }
 
-    var monitoredApp: MonitoredApp {
+    /// 生效 App 的 bundleIdentifier 列表；仅当前台 App 命中时触发。
+    var effectiveBundleIDs: [String] {
         didSet {
-            guard !isLoading, monitoredApp != oldValue else { return }
-            defaults.set(monitoredApp.rawValue, forKey: Key.monitoredApp)
+            guard !isLoading, effectiveBundleIDs != oldValue else { return }
+            defaults.set(effectiveBundleIDs, forKey: Key.effectiveBundleIDs)
             notifyChange()
         }
     }
@@ -138,9 +125,7 @@ final class SettingsStore {
         OpenTargetOptions(
             openFiles: openFiles,
             openFolders: openFolders,
-            openSidebarItems: openSidebarItems,
-            openPathBarItems: openPathBarItems,
-            openNavigationButtons: openNavigationButtons,
+            openOtherElements: openOtherElements,
             fileExtensions: fileExtensions
         )
     }
@@ -188,9 +173,25 @@ final class SettingsStore {
         }
         openFolders = defaults.object(forKey: Key.openFolders) as? Bool ?? legacyFolders
         openFiles = defaults.object(forKey: Key.openFiles) as? Bool ?? legacyFiles
-        openSidebarItems = defaults.bool(forKey: Key.openSidebarItems)
-        openPathBarItems = defaults.bool(forKey: Key.openPathBarItems)
-        openNavigationButtons = defaults.bool(forKey: Key.openNavigationButtons)
+
+        if let value = defaults.object(forKey: Key.openOtherElements) as? Bool {
+            openOtherElements = value
+        } else {
+            let legacyFlags = [
+                Key.legacyOpenSidebarItems,
+                Key.legacyOpenPathBarItems,
+                Key.legacyOpenNavigationButtons
+            ].compactMap { defaults.object(forKey: $0) as? Bool }
+            openOtherElements = legacyFlags.isEmpty ? true : legacyFlags.contains(true)
+        }
+
+        if let stored = defaults.stringArray(forKey: Key.effectiveBundleIDs) {
+            effectiveBundleIDs = Self.normalizeBundleIDs(stored)
+        } else if let legacy = defaults.string(forKey: Key.legacyMonitoredApp), !legacy.isEmpty {
+            effectiveBundleIDs = [legacy]
+        } else {
+            effectiveBundleIDs = ["com.apple.finder"]
+        }
 
         fileExtensions = OpenTargetFilter.normalize(defaults.stringArray(forKey: Key.fileExtensions) ?? [])
 
@@ -202,11 +203,6 @@ final class SettingsStore {
             triggerAction = .doubleClick
         }
 
-        if let raw = defaults.string(forKey: Key.monitoredApp), let value = MonitoredApp(rawValue: raw) {
-            monitoredApp = value
-        } else {
-            monitoredApp = .finder
-        }
 
         if let raw = defaults.string(forKey: Key.language), let value = AppLanguage(rawValue: raw) {
             language = value
@@ -219,5 +215,16 @@ final class SettingsStore {
 
     private func notifyChange() {
         onChange?()
+    }
+
+    private static func normalizeBundleIDs(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for item in raw {
+            let value = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, seen.insert(value).inserted else { continue }
+            result.append(value)
+        }
+        return result
     }
 }

@@ -3,9 +3,8 @@ import Foundation
 enum HoverTargetKind: Equatable, Hashable {
     case file
     case folder
-    case sidebarItem
-    case pathBarItem
-    case navigationButton
+    /// 非文件/文件夹的界面元素：按钮、链接、边栏、路径栏、工具栏、文本行等。
+    case other
 }
 
 struct HoverTarget: Equatable, Hashable {

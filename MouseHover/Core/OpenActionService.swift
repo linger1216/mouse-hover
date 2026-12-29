@@ -1,7 +1,7 @@
 import AppKit
 import os
 
-/// 执行悬停触发后的动作：双击打开（文件默认应用 / 文件夹在当前 Finder 窗口进入）或右键弹出 Finder 菜单。
+/// 执行悬停触发后的动作：原生打开/导航，或在光标处发送合成单击、双击、右键事件。
 final class OpenActionService {
     /// 标记本应用合成的鼠标事件，事件监听器据此忽略，避免自我触发。
     static let syntheticEventMagic: Int64 = 0x4D48_5243
@@ -15,79 +15,26 @@ final class OpenActionService {
         case failed(String)
     }
 
-    func perform(action: TriggerAction, url: URL, isDirectory: Bool, at point: CGPoint) {
-        switch action {
+    func perform(plan: HoverGesture, target: HoverTarget, at point: CGPoint) {
+        switch plan {
+        case .singleClick:
+            postLeftClick(at: point, clickState: 1)
         case .doubleClick:
-            open(url: url, isDirectory: isDirectory)
+            postDoubleClick(at: point)
         case .rightClick:
             postRightClick(at: point)
+        case .finderFileOpen:
+            openFile(URL(fileURLWithPath: target.path))
+        case .finderFolderNavigate:
+            openFolder(URL(fileURLWithPath: target.path))
         }
     }
 
-    /// Finder 界面控件（边栏项目、路径栏项目、返回/前进按钮）：
-    /// 双击动作等价于单击这些控件（触发其原生行为），右键动作弹出菜单。
-    func performChrome(action: TriggerAction, at point: CGPoint) {
-        switch action {
-        case .doubleClick:
-            postLeftClick(at: point)
-        case .rightClick:
-            postRightClick(at: point)
-        }
-    }
+    // MARK: - 文件 / 文件夹
 
-    /// 在鼠标当前位置发送单击事件（用于点击 Finder 的边栏/路径栏/导航按钮）。
-    private func postLeftClick(at point: CGPoint) {
-        guard let source = CGEventSource(stateID: .hidSystemState) else {
-            Self.logger.error("无法创建 CGEventSource，单击失败")
-            return
-        }
-        let events: [(CGEventType, CGMouseButton)] = [
-            (.leftMouseDown, .left),
-            (.leftMouseUp, .left)
-        ]
-        for (type, button) in events {
-            guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else {
-                continue
-            }
-            event.flags = []
-            event.setIntegerValueField(.mouseEventClickState, value: 1)
-            event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagic)
-            event.post(tap: .cghidEventTap)
-        }
-    }
-
-    @discardableResult
-    private func open(url: URL, isDirectory: Bool) -> Bool {
-        if isDirectory {
-            openFolder(url)
-            return true
-        }
-
-        let opened = NSWorkspace.shared.open(url)
-        if !opened {
+    private func openFile(_ url: URL) {
+        if !NSWorkspace.shared.open(url) {
             Self.logger.error("打开文件失败: \(url.path, privacy: .public)")
-        }
-        return opened
-    }
-
-    /// 在鼠标当前位置发送右键事件，弹出 Finder 右键菜单。
-    private func postRightClick(at point: CGPoint) {
-        guard let source = CGEventSource(stateID: .hidSystemState) else {
-            Self.logger.error("无法创建 CGEventSource，右键失败")
-            return
-        }
-        let events: [(CGEventType, CGMouseButton)] = [
-            (.rightMouseDown, .right),
-            (.rightMouseUp, .right)
-        ]
-        for (type, button) in events {
-            guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else {
-                continue
-            }
-            event.flags = []
-            event.setIntegerValueField(.mouseEventClickState, value: 1)
-            event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagic)
-            event.post(tap: .cghidEventTap)
         }
     }
 
@@ -157,5 +104,58 @@ final class OpenActionService {
             .replacingOccurrences(of: "\"", with: "\\\"")
             .replacingOccurrences(of: "\n", with: "\\n")
             .replacingOccurrences(of: "\r", with: "\\r")
+    }
+
+    // MARK: - 合成鼠标事件
+
+    private func postLeftClick(at point: CGPoint, clickState: Int64) {
+        guard let source = CGEventSource(stateID: .hidSystemState) else {
+            Self.logger.error("无法创建 CGEventSource，单击失败")
+            return
+        }
+        postLeftClickPair(at: point, source: source, clickState: clickState)
+    }
+
+    private func postLeftClickPair(at point: CGPoint, source: CGEventSource, clickState: Int64) {
+        let events: [(CGEventType, CGMouseButton)] = [
+            (.leftMouseDown, .left),
+            (.leftMouseUp, .left)
+        ]
+        for (type, button) in events {
+            guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else {
+                continue
+            }
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: clickState)
+            event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagic)
+            event.post(tap: .cghidEventTap)
+        }
+    }
+
+    private func postDoubleClick(at point: CGPoint) {
+        postLeftClick(at: point, clickState: 1)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self] in
+            self?.postLeftClick(at: point, clickState: 2)
+        }
+    }
+
+    private func postRightClick(at point: CGPoint) {
+        guard let source = CGEventSource(stateID: .hidSystemState) else {
+            Self.logger.error("无法创建 CGEventSource，右键失败")
+            return
+        }
+        let events: [(CGEventType, CGMouseButton)] = [
+            (.rightMouseDown, .right),
+            (.rightMouseUp, .right)
+        ]
+        for (type, button) in events {
+            guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button) else {
+                continue
+            }
+            event.flags = []
+            event.setIntegerValueField(.mouseEventClickState, value: 1)
+            event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagic)
+            event.post(tap: .cghidEventTap)
+        }
     }
 }

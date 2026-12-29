@@ -26,13 +26,12 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.hoverDelayMs, 300)
         XCTAssertTrue(store.openFiles)
         XCTAssertTrue(store.openFolders)
-        XCTAssertFalse(store.openSidebarItems)
-        XCTAssertFalse(store.openPathBarItems)
-        XCTAssertFalse(store.openNavigationButtons)
+        XCTAssertTrue(store.openOtherElements)
+        XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertEqual(store.fileExtensions, [])
         XCTAssertFalse(store.launchAtLogin)
         XCTAssertEqual(store.triggerAction, .doubleClick)
-        XCTAssertEqual(store.monitoredApp, .finder)
+        XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertEqual(store.language, .chinese)
         XCTAssertNil(store.launchAtLoginError)
     }
@@ -44,9 +43,8 @@ final class SettingsStoreTests: XCTestCase {
         store.hoverDelayMs = 800
         store.openFolders = true
         store.openFiles = false
-        store.openSidebarItems = true
-        store.openPathBarItems = true
-        store.openNavigationButtons = true
+        store.openOtherElements = false
+        store.effectiveBundleIDs = ["com.apple.finder", "com.apple.TextEdit"]
         store.fileExtensions = ["pdf", "docx"]
         store.launchAtLogin = true
         store.triggerAction = .rightClick
@@ -58,13 +56,11 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.hoverDelayMs, 800)
         XCTAssertTrue(reloaded.openFolders)
         XCTAssertFalse(reloaded.openFiles)
-        XCTAssertTrue(reloaded.openSidebarItems)
-        XCTAssertTrue(reloaded.openPathBarItems)
-        XCTAssertTrue(reloaded.openNavigationButtons)
+        XCTAssertFalse(reloaded.openOtherElements)
+        XCTAssertEqual(reloaded.effectiveBundleIDs, ["com.apple.finder", "com.apple.TextEdit"])
         XCTAssertEqual(reloaded.fileExtensions, ["pdf", "docx"])
         XCTAssertTrue(reloaded.launchAtLogin)
         XCTAssertEqual(reloaded.triggerAction, .rightClick)
-        XCTAssertEqual(reloaded.monitoredApp, .finder)
         XCTAssertEqual(reloaded.language, .english)
     }
 
@@ -73,7 +69,7 @@ final class SettingsStoreTests: XCTestCase {
         var store = SettingsStore(defaults: defaults)
         XCTAssertTrue(store.openFolders)
         XCTAssertFalse(store.openFiles)
-        XCTAssertFalse(store.openSidebarItems)
+        XCTAssertTrue(store.openOtherElements)
 
         defaults.removePersistentDomain(forName: suiteName)
         defaults.set("filesOnly", forKey: "openTarget")
@@ -94,13 +90,41 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(store.openFiles)
     }
 
+    func testLegacyChromeFlagsAndMonitoredAppMigration() {
+        defaults.set(true, forKey: "openSidebarItems")
+        defaults.set(false, forKey: "openPathBarItems")
+        defaults.set(false, forKey: "openNavigationButtons")
+        defaults.set("com.apple.finder", forKey: "monitoredApp")
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertTrue(store.openOtherElements)
+        XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
+
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set(false, forKey: "openSidebarItems")
+        defaults.set(false, forKey: "openPathBarItems")
+        defaults.set(false, forKey: "openNavigationButtons")
+        let second = SettingsStore(defaults: defaults)
+        XCTAssertFalse(second.openOtherElements)
+
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set(false, forKey: "openOtherElements")
+        defaults.set(true, forKey: "openSidebarItems")
+        let third = SettingsStore(defaults: defaults)
+        XCTAssertFalse(third.openOtherElements)
+    }
+
+    func testEffectiveBundleIDsDeduplicatedOnLoad() {
+        defaults.set(["com.apple.finder", " com.apple.finder ", "", "com.apple.TextEdit"], forKey: "effectiveBundleIDs")
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder", "com.apple.TextEdit"])
+    }
+
     func testNewConfigInvalidValuesFallbackToDefaults() {
         defaults.set("unknown-action", forKey: "triggerAction")
-        defaults.set("com.example.other", forKey: "monitoredApp")
         defaults.set("fr", forKey: "language")
         let store = SettingsStore(defaults: defaults)
         XCTAssertEqual(store.triggerAction, .doubleClick)
-        XCTAssertEqual(store.monitoredApp, .finder)
+        XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertEqual(store.language, .chinese)
     }
 
