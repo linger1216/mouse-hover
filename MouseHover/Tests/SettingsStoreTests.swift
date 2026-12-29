@@ -24,6 +24,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(store.enabled)
         XCTAssertEqual(store.triggerModifiers, [.option])
         XCTAssertEqual(store.hoverDelayMs, 300)
+        XCTAssertEqual(store.autoRepeatIntervalMs, 1000)
         XCTAssertTrue(store.openFiles)
         XCTAssertTrue(store.openFolders)
         XCTAssertTrue(store.openOtherElements)
@@ -43,6 +44,7 @@ final class SettingsStoreTests: XCTestCase {
         store.enabled = false
         store.triggerModifiers = [.command, .control]
         store.hoverDelayMs = 800
+        store.autoRepeatIntervalMs = 1500
         store.openFolders = true
         store.openFiles = false
         store.openOtherElements = false
@@ -58,6 +60,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(reloaded.enabled)
         XCTAssertEqual(reloaded.triggerModifiers, [.command, .control])
         XCTAssertEqual(reloaded.hoverDelayMs, 800)
+        XCTAssertEqual(reloaded.autoRepeatIntervalMs, 1500)
         XCTAssertTrue(reloaded.openFolders)
         XCTAssertFalse(reloaded.openFiles)
         XCTAssertFalse(reloaded.openOtherElements)
@@ -175,6 +178,19 @@ final class SettingsStoreTests: XCTestCase {
 
         let reloaded = SettingsStore(defaults: defaults)
         XCTAssertEqual(reloaded.hoverDelayMs, 150)
+    }
+
+    func testAutoRepeatIntervalClampedToRange() {
+        let store = SettingsStore(defaults: defaults)
+        store.autoRepeatIntervalMs = 50
+        XCTAssertEqual(store.autoRepeatIntervalMs, 200)
+        store.autoRepeatIntervalMs = 9000
+        XCTAssertEqual(store.autoRepeatIntervalMs, 5000)
+        store.autoRepeatIntervalMs = 1200
+        XCTAssertEqual(store.autoRepeatIntervalMs, 1200)
+
+        let reloaded = SettingsStore(defaults: defaults)
+        XCTAssertEqual(reloaded.autoRepeatIntervalMs, 1200)
     }
 
     func testExtensionsNormalizedOnLoadAndSave() {

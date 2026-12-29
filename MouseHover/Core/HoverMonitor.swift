@@ -11,7 +11,6 @@ final class HoverMonitor {
     private static let axMinDispatchInterval: TimeInterval = 0.025
     private static let settleInterval: TimeInterval = 0.1
     private static let movementThreshold: CGFloat = 1.5
-    private static let autoRepeatInterval: TimeInterval = 0.4
 
     private let store: SettingsStore
     private let resolver = SystemTargetResolver()
@@ -375,7 +374,8 @@ final class HoverMonitor {
             self.performAutoRepeat(generation: generation)
         }
         repeatWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.autoRepeatInterval, execute: work)
+        let interval = Double(store.autoRepeatIntervalMs) / 1000.0
+        DispatchQueue.main.asyncAfter(deadline: .now() + interval, execute: work)
     }
 
     private func performAutoRepeat(generation: Int) {

@@ -27,6 +27,8 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     private var customDelayRow: NSStackView!
     private var customDelayField: NSTextField!
     private var customDelayErrorLabel: NSTextField!
+    private var repeatIntervalField: NSTextField!
+    private var repeatIntervalErrorLabel: NSTextField!
 
     private var fileActionPopup: NSPopUpButton!
     private var folderActionPopup: NSPopUpButton!
@@ -156,6 +158,17 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             lang.text("请输入 100–2000 之间的整数毫秒", "Enter an integer between 100 and 2000 ms"),
             color: .systemOrange
         )
+        repeatIntervalField = NSTextField(string: "\(store.autoRepeatIntervalMs)")
+        repeatIntervalField.widthAnchor.constraint(equalToConstant: 90).isActive = true
+        repeatIntervalField.delegate = self
+        repeatIntervalErrorLabel = captionLabel(
+            lang.text("请输入 200–5000 之间的整数毫秒", "Enter an integer between 200 and 5000 ms"),
+            color: .systemOrange
+        )
+        let repeatHint = captionLabel(lang.text(
+            "自动重复间隔：停在 Finder 返回/前进按钮保持不动时，每隔多久重复点击一次（200–5000 ms，默认 1000 ms）。",
+            "Auto-repeat interval: how often to click again while resting on Finder Back/Forward buttons (200–5000 ms, default 1000 ms)."
+        ))
         let delayHint = captionLabel(lang.text(
             "预置 200 / 300 / 500 / 800 ms，自定义范围 100–2000 ms。无触发键模式建议 ≥ 500 ms。",
             "Presets: 200 / 300 / 500 / 800 ms; custom range 100–2000 ms. Without a trigger key, 500 ms or more is recommended."
@@ -164,7 +177,10 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             row([NSTextField(labelWithString: lang.text("悬停时间", "Hover delay")), delayPopup]),
             customDelayRow,
             customDelayErrorLabel,
-            delayHint
+            delayHint,
+            row([NSTextField(labelWithString: lang.text("自动重复间隔", "Auto-repeat interval")), repeatIntervalField, NSTextField(labelWithString: "ms")]),
+            repeatIntervalErrorLabel,
+            repeatHint
         ])
 
         // 生效 App（多选）
@@ -312,6 +328,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         refreshPermissionUI()
         extensionsField.stringValue = store.fileExtensions.joined(separator: ", ")
         customDelayField.stringValue = "\(store.hoverDelayMs)"
+        repeatIntervalField.stringValue = "\(store.autoRepeatIntervalMs)"
     }
 
     private func refreshLanguageUI() {
@@ -356,6 +373,8 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         customDelayRow.isHidden = isPreset
         customDelayErrorLabel.isHidden = true
         customDelayField.stringValue = "\(store.hoverDelayMs)"
+        repeatIntervalField.stringValue = "\(store.autoRepeatIntervalMs)"
+        repeatIntervalErrorLabel.isHidden = true
     }
 
     private func refreshEffectiveAppsUI() {
@@ -673,6 +692,17 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
                 refreshTriggerUI()
             } else {
                 customDelayErrorLabel.isHidden = false
+            }
+        } else if field === repeatIntervalField {
+            let text = repeatIntervalField.stringValue.trimmingCharacters(in: .whitespaces)
+            if let value = Int(text),
+               value >= SettingsStore.minAutoRepeatIntervalMs,
+               value <= SettingsStore.maxAutoRepeatIntervalMs
+            {
+                repeatIntervalErrorLabel.isHidden = true
+                store.autoRepeatIntervalMs = value
+            } else {
+                repeatIntervalErrorLabel.isHidden = false
             }
         } else if field === extensionsField {
             store.fileExtensions = OpenTargetFilter.parseExtensions(from: extensionsField.stringValue)

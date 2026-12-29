@@ -5,11 +5,15 @@ final class SettingsStore {
     static let minHoverDelayMs = 100
     static let maxHoverDelayMs = 2000
     static let defaultHoverDelayMs = 300
+    static let minAutoRepeatIntervalMs = 200
+    static let maxAutoRepeatIntervalMs = 5000
+    static let defaultAutoRepeatIntervalMs = 1000
 
     private enum Key {
         static let enabled = "enabled"
         static let triggerModifiers = "triggerModifiers"
         static let hoverDelayMs = "hoverDelayMs"
+        static let autoRepeatIntervalMs = "autoRepeatIntervalMs"
         static let legacyOpenTarget = "openTarget"
         static let openFiles = "openFiles"
         static let openFolders = "openFolders"
@@ -55,6 +59,18 @@ final class SettingsStore {
             }
             guard !isLoading, hoverDelayMs != oldValue else { return }
             defaults.set(hoverDelayMs, forKey: Key.hoverDelayMs)
+            notifyChange()
+        }
+    }
+
+    var autoRepeatIntervalMs: Int {
+        didSet {
+            let clamped = min(max(autoRepeatIntervalMs, Self.minAutoRepeatIntervalMs), Self.maxAutoRepeatIntervalMs)
+            if clamped != autoRepeatIntervalMs {
+                autoRepeatIntervalMs = clamped
+            }
+            guard !isLoading, autoRepeatIntervalMs != oldValue else { return }
+            defaults.set(autoRepeatIntervalMs, forKey: Key.autoRepeatIntervalMs)
             notifyChange()
         }
     }
@@ -178,6 +194,15 @@ final class SettingsStore {
             hoverDelayMs = min(max(value, Self.minHoverDelayMs), Self.maxHoverDelayMs)
         } else {
             hoverDelayMs = Self.defaultHoverDelayMs
+        }
+
+        if let value = defaults.object(forKey: Key.autoRepeatIntervalMs) as? Int {
+            autoRepeatIntervalMs = min(
+                max(value, Self.minAutoRepeatIntervalMs),
+                Self.maxAutoRepeatIntervalMs
+            )
+        } else {
+            autoRepeatIntervalMs = Self.defaultAutoRepeatIntervalMs
         }
 
         // 旧版三选一 openTarget 迁移：foldersOnly / filesOnly / both
