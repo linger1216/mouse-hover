@@ -322,10 +322,10 @@ final class HoverMonitor {
         case let .fire(target):
             cancelTimer()
             Self.logger.debug("触发目标: kind=\(String(describing: target.kind)) id=\(target.identifier ?? "-") path=\(target.path, privacy: .public)")
-            guard let bundleID = effectiveFrontmostBundleID() else { return }
+            guard effectiveFrontmostBundleID() != nil else { return }
             let point = CGEvent(source: nil)?.location ?? .zero
-            let plan = ActionPlanner.plan(action: store.triggerAction, target: target, frontmostBundleID: bundleID)
-            opener.perform(plan: plan, target: target, at: point)
+            let plan = ActionPlanner.plan(target: target, actions: store.targetActions)
+            opener.perform(plan: plan, at: point)
         }
     }
 
@@ -375,7 +375,7 @@ final class HoverMonitor {
         ProcessInfo.processInfo.systemUptime
     }
 
-    private static let excludedBundleIDs: Set<String> = ["com.apple.loginwindow"]
+    private static let excludedBundleIDs: Set<String> = ["com.apple.loginwindow", "com.mousehover.app"]
 
     /// 当前前台 App 命中生效范围时返回其 bundleIdentifier。
     private func effectiveFrontmostBundleID() -> String? {

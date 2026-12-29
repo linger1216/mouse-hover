@@ -54,8 +54,7 @@ fi
 if security find-identity -p codesigning 2>/dev/null | grep -Fq "$SIGN_IDENTITY"; then
     if [[ "$SIGN_IDENTITY" == "Developer ID Application"* ]]; then
         codesign --force --sign "$SIGN_IDENTITY" --identifier com.mousehover.app \
-            --options runtime --timestamp \
-            --entitlements Resources/MouseHover.entitlements "$APP"
+            --options runtime --timestamp "$APP"
         echo "已用 Developer ID 签名（hardened runtime + timestamp）: $SIGN_IDENTITY"
     else
         codesign --force --sign "$SIGN_IDENTITY" --identifier com.mousehover.app "$APP"

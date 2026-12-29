@@ -1,34 +1,54 @@
 import Foundation
 
-/// 目标类型与触发动作绑定后的最终手势。
+/// 每个目标类型对应的触发动作。
+struct TargetActions: Equatable {
+    var file: TriggerAction
+    var folder: TriggerAction
+    var other: TriggerAction
+
+    static let `default` = TargetActions(file: .doubleClick, folder: .doubleClick, other: .singleClick)
+
+    func action(for kind: HoverTargetKind) -> TriggerAction {
+        switch kind {
+        case .file: return file
+        case .folder: return folder
+        case .other: return other
+        }
+    }
+
+    static func legacy(from action: TriggerAction?) -> TargetActions {
+        switch action {
+        case .rightClick:
+            return TargetActions(file: .rightClick, folder: .rightClick, other: .rightClick)
+        case .singleClick:
+            return TargetActions(file: .singleClick, folder: .singleClick, other: .singleClick)
+        case .doubleClick, .none:
+            return .default
+        }
+    }
+}
+
+/// 目标类型与动作绑定后的最终手势。
 enum HoverGesture: Equatable {
     case singleClick
     case doubleClick
     case rightClick
-    /// Finder 内容区文件：用默认应用打开（等价双击）。
-    case finderFileOpen
-    /// Finder 内容区文件夹：在当前 Finder 窗口进入（等价双击，且不新开窗口）。
-    case finderFolderNavigate
 }
 
 enum ActionPlanner {
-    static let finderBundleID = "com.apple.finder"
+    static func action(for target: HoverTarget, actions: TargetActions) -> TriggerAction {
+        actions.action(for: target.kind)
+    }
 
-    /// 双击模式：文件/文件夹执行双击，其他界面元素执行单击。
-    /// 右键模式：所有目标执行右键。
-    static func plan(action: TriggerAction, target: HoverTarget, frontmostBundleID: String?) -> HoverGesture {
+    static func gesture(for action: TriggerAction) -> HoverGesture {
         switch action {
-        case .rightClick:
-            return .rightClick
-        case .doubleClick:
-            switch target.kind {
-            case .file:
-                return frontmostBundleID == finderBundleID ? .finderFileOpen : .doubleClick
-            case .folder:
-                return frontmostBundleID == finderBundleID ? .finderFolderNavigate : .doubleClick
-            case .other:
-                return .singleClick
-            }
+        case .singleClick: return .singleClick
+        case .doubleClick: return .doubleClick
+        case .rightClick: return .rightClick
         }
+    }
+
+    static func plan(target: HoverTarget, actions: TargetActions) -> HoverGesture {
+        gesture(for: action(for: target, actions: actions))
     }
 }

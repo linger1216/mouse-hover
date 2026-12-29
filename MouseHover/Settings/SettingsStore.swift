@@ -19,7 +19,10 @@ final class SettingsStore {
         static let legacyOpenNavigationButtons = "openNavigationButtons"
         static let fileExtensions = "fileExtensions"
         static let launchAtLogin = "launchAtLogin"
-        static let triggerAction = "triggerAction"
+        static let legacyTriggerAction = "triggerAction"
+        static let fileAction = "fileAction"
+        static let folderAction = "folderAction"
+        static let otherAction = "otherAction"
         static let effectiveBundleIDs = "effectiveBundleIDs"
         static let legacyMonitoredApp = "monitoredApp"
         static let language = "language"
@@ -96,10 +99,26 @@ final class SettingsStore {
         }
     }
 
-    var triggerAction: TriggerAction {
+    var fileAction: TriggerAction {
         didSet {
-            guard !isLoading, triggerAction != oldValue else { return }
-            defaults.set(triggerAction.rawValue, forKey: Key.triggerAction)
+            guard !isLoading, fileAction != oldValue else { return }
+            defaults.set(fileAction.rawValue, forKey: Key.fileAction)
+            notifyChange()
+        }
+    }
+
+    var folderAction: TriggerAction {
+        didSet {
+            guard !isLoading, folderAction != oldValue else { return }
+            defaults.set(folderAction.rawValue, forKey: Key.folderAction)
+            notifyChange()
+        }
+    }
+
+    var otherAction: TriggerAction {
+        didSet {
+            guard !isLoading, otherAction != oldValue else { return }
+            defaults.set(otherAction.rawValue, forKey: Key.otherAction)
             notifyChange()
         }
     }
@@ -119,6 +138,10 @@ final class SettingsStore {
             defaults.set(language.rawValue, forKey: Key.language)
             notifyChange()
         }
+    }
+
+    var targetActions: TargetActions {
+        TargetActions(file: fileAction, folder: folderAction, other: otherAction)
     }
 
     var openTargetOptions: OpenTargetOptions {
@@ -197,11 +220,11 @@ final class SettingsStore {
 
         launchAtLogin = defaults.bool(forKey: Key.launchAtLogin)
 
-        if let raw = defaults.string(forKey: Key.triggerAction), let value = TriggerAction(rawValue: raw) {
-            triggerAction = value
-        } else {
-            triggerAction = .doubleClick
-        }
+        let legacyAction = defaults.string(forKey: Key.legacyTriggerAction).flatMap(TriggerAction.init)
+        let legacyTargetActions = TargetActions.legacy(from: legacyAction)
+        fileAction = defaults.string(forKey: Key.fileAction).flatMap(TriggerAction.init) ?? legacyTargetActions.file
+        folderAction = defaults.string(forKey: Key.folderAction).flatMap(TriggerAction.init) ?? legacyTargetActions.folder
+        otherAction = defaults.string(forKey: Key.otherAction).flatMap(TriggerAction.init) ?? legacyTargetActions.other
 
 
         if let raw = defaults.string(forKey: Key.language), let value = AppLanguage(rawValue: raw) {

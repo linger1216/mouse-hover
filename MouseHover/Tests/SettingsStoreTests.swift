@@ -30,7 +30,9 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertEqual(store.fileExtensions, [])
         XCTAssertFalse(store.launchAtLogin)
-        XCTAssertEqual(store.triggerAction, .doubleClick)
+        XCTAssertEqual(store.fileAction, .doubleClick)
+        XCTAssertEqual(store.folderAction, .doubleClick)
+        XCTAssertEqual(store.otherAction, .singleClick)
         XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertEqual(store.language, .chinese)
         XCTAssertNil(store.launchAtLoginError)
@@ -47,7 +49,9 @@ final class SettingsStoreTests: XCTestCase {
         store.effectiveBundleIDs = ["com.apple.finder", "com.apple.TextEdit"]
         store.fileExtensions = ["pdf", "docx"]
         store.launchAtLogin = true
-        store.triggerAction = .rightClick
+        store.fileAction = .singleClick
+        store.folderAction = .doubleClick
+        store.otherAction = .rightClick
         store.language = .english
 
         let reloaded = SettingsStore(defaults: defaults)
@@ -60,7 +64,9 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.effectiveBundleIDs, ["com.apple.finder", "com.apple.TextEdit"])
         XCTAssertEqual(reloaded.fileExtensions, ["pdf", "docx"])
         XCTAssertTrue(reloaded.launchAtLogin)
-        XCTAssertEqual(reloaded.triggerAction, .rightClick)
+        XCTAssertEqual(reloaded.fileAction, .singleClick)
+        XCTAssertEqual(reloaded.folderAction, .doubleClick)
+        XCTAssertEqual(reloaded.otherAction, .rightClick)
         XCTAssertEqual(reloaded.language, .english)
     }
 
@@ -120,12 +126,35 @@ final class SettingsStoreTests: XCTestCase {
     }
 
     func testNewConfigInvalidValuesFallbackToDefaults() {
-        defaults.set("unknown-action", forKey: "triggerAction")
+        defaults.set("unknown-action", forKey: "fileAction")
         defaults.set("fr", forKey: "language")
         let store = SettingsStore(defaults: defaults)
-        XCTAssertEqual(store.triggerAction, .doubleClick)
+        XCTAssertEqual(store.fileAction, .doubleClick)
+        XCTAssertEqual(store.folderAction, .doubleClick)
+        XCTAssertEqual(store.otherAction, .singleClick)
         XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertEqual(store.language, .chinese)
+    }
+
+    func testLegacyTriggerActionMigration() {
+        defaults.set("doubleClick", forKey: "triggerAction")
+        var store = SettingsStore(defaults: defaults)
+        XCTAssertEqual(store.fileAction, .doubleClick)
+        XCTAssertEqual(store.folderAction, .doubleClick)
+        XCTAssertEqual(store.otherAction, .singleClick)
+
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set("rightClick", forKey: "triggerAction")
+        store = SettingsStore(defaults: defaults)
+        XCTAssertEqual(store.fileAction, .rightClick)
+        XCTAssertEqual(store.folderAction, .rightClick)
+        XCTAssertEqual(store.otherAction, .rightClick)
+
+        defaults.set("singleClick", forKey: "fileAction")
+        store = SettingsStore(defaults: defaults)
+        XCTAssertEqual(store.fileAction, .singleClick)
+        XCTAssertEqual(store.folderAction, .rightClick)
+        XCTAssertEqual(store.otherAction, .rightClick)
     }
 
     func testEmptyTriggerModifiersPersisted() {

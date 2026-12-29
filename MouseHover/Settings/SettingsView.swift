@@ -28,7 +28,9 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     private var customDelayField: NSTextField!
     private var customDelayErrorLabel: NSTextField!
 
-    private var actionPopup: NSPopUpButton!
+    private var fileActionPopup: NSPopUpButton!
+    private var folderActionPopup: NSPopUpButton!
+    private var otherActionPopup: NSPopUpButton!
     private var effectiveAppsStack: NSStackView!
     private var effectiveAppsEmptyWarning: NSTextField!
     private var openFilesCheckbox: NSButton!
@@ -165,20 +167,6 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             delayHint
         ])
 
-        // 触发动作
-        actionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-        actionPopup.addItems(withTitles: TriggerAction.allCases.map { $0.displayName(lang) })
-        actionPopup.target = self
-        actionPopup.action = #selector(triggerActionChanged)
-        let actionHint = captionLabel(lang.text(
-            "双击模式：文件/文件夹执行双击（Finder 内容区文件用默认应用打开、文件夹在当前窗口进入；其他 App 发送合成双击）；其他界面元素执行单击。右键模式：所有目标发送合成右键。",
-            "Double-click mode: files/folders get a double-click (Finder files open in the default app, Finder folders enter in the current window; other apps receive a synthetic double-click); other UI elements get a single click. Right-click mode: all targets receive a synthetic right-click."
-        ))
-        addSection(to: stack, title: lang.text("触发动作", "Trigger Action"), views: [
-            row([NSTextField(labelWithString: lang.text("悬停后动作", "Action on trigger")), actionPopup]),
-            actionHint
-        ])
-
         // 生效 App（多选）
         effectiveAppsStack = NSStackView()
         effectiveAppsStack.orientation = .vertical
@@ -211,13 +199,16 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             appHint
         ])
 
-        // 打开目标（复选框）
+        // 打开目标（复选框 + 各自动作）
         openFilesCheckbox = checkbox(lang.text("文件", "Files"), action: #selector(targetOptionChanged))
+        fileActionPopup = makeActionPopup(#selector(fileActionChanged))
         openFoldersCheckbox = checkbox(lang.text("文件夹", "Folders"), action: #selector(targetOptionChanged))
+        folderActionPopup = makeActionPopup(#selector(folderActionChanged))
         openOtherCheckbox = checkbox(
             lang.text("其他界面元素（按钮、链接、边栏、路径栏等）", "Other UI elements (buttons, links, sidebar, path bar, etc.)"),
             action: #selector(targetOptionChanged)
         )
+        otherActionPopup = makeActionPopup(#selector(otherActionChanged))
         extensionsField = NSTextField()
         extensionsField.placeholderString = lang.text(
             "如 pdf, docx, xlsx（留空表示所有文件）",
@@ -226,18 +217,18 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         extensionsField.widthAnchor.constraint(equalToConstant: 500).isActive = true
         extensionsField.delegate = self
         let targetHint = captionLabel(lang.text(
-            "任何位置均可触发：检测为文件/文件夹时执行双击（Finder 内容区文件夹仍在当前窗口进入），其他界面元素执行单击；右键模式全部执行右键。",
-            "Anywhere can trigger: detected files/folders get a double-click (Finder content folders still enter in the current window), other UI elements get a single click; right-click mode right-clicks everything."
+            "每个目标可单独勾选并设置动作（单击 / 双击 / 右键）。任意位置均可触发：检测到文件/文件夹时按其动作执行，其他界面元素按其动作执行。MouseHover 本身与设置页面不会触发。",
+            "Each target can be enabled and assigned its own action (single-click / double-click / right-click). Anywhere can trigger: files/folders use their action, other UI elements use their action. MouseHover itself and its settings window never trigger."
         ))
         let extensionHint = captionLabel(lang.text(
             "文件后缀过滤仅对文件生效；逗号或空格分隔，大小写与点号不敏感；留空表示所有文件。",
             "File extension filter applies to files only; separate with commas or spaces; case and leading dots are ignored; empty means all files."
         ))
         addSection(to: stack, title: lang.text("打开目标", "Open Target"), views: [
-            openFilesCheckbox,
+            row([openFilesCheckbox, fileActionPopup]),
             extensionsField,
-            openFoldersCheckbox,
-            openOtherCheckbox,
+            row([openFoldersCheckbox, folderActionPopup]),
+            row([openOtherCheckbox, otherActionPopup]),
             targetHint,
             extensionHint
         ])
@@ -253,26 +244,16 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             "MouseHover 需要辅助功能权限来读取 Finder 元素和监听全局鼠标事件。授权后请点击“重新检测”。",
             "MouseHover needs Accessibility permission to read Finder elements and listen to global mouse events. After granting it, click “Recheck”."
         ))
-        let automationHint = captionLabel(lang.text(
-            "双击文件夹在当前 Finder 窗口进入需要“自动化”权限控制 Finder：首次使用会弹窗请求，拒绝或无窗口时回退为新窗口打开。",
-            "Entering folders in the current Finder window needs Automation permission to control Finder: macOS prompts on first use; if denied or no window exists, it falls back to a new window."
-        ))
         let openSettingsButton = NSButton(
             title: lang.text("打开系统设置", "Open System Settings"),
             target: self,
             action: #selector(openAccessibilitySettings)
         )
         let recheckButton = NSButton(title: lang.text("重新检测", "Recheck"), target: self, action: #selector(recheckPermission))
-        let automationButton = NSButton(
-            title: lang.text("自动化设置", "Automation Settings"),
-            target: self,
-            action: #selector(openAutomationSettings)
-        )
         addSection(to: stack, title: lang.text("辅助功能权限", "Accessibility Permission"), views: [
             permissionStatusLabel,
             permissionHint,
-            automationHint,
-            row([openSettingsButton, recheckButton, automationButton])
+            row([openSettingsButton, recheckButton])
         ])
     }
 
@@ -293,6 +274,14 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         let button = NSButton(checkboxWithTitle: title, target: self, action: action)
         button.controlSize = .regular
         return button
+    }
+
+    private func makeActionPopup(_ action: Selector) -> NSPopUpButton {
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        popup.addItems(withTitles: TriggerAction.allCases.map { $0.displayName(lang) })
+        popup.target = self
+        popup.action = action
+        return popup
     }
 
     private func captionLabel(_ text: String, color: NSColor = .secondaryLabelColor) -> NSTextField {
@@ -317,7 +306,6 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         refreshLanguageUI()
         refreshTriggerUI()
         refreshDelayUI()
-        refreshActionUI()
         refreshEffectiveAppsUI()
         refreshTargetUI()
         refreshLaunchUI()
@@ -368,12 +356,6 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         customDelayRow.isHidden = isPreset
         customDelayErrorLabel.isHidden = true
         customDelayField.stringValue = "\(store.hoverDelayMs)"
-    }
-
-    private func refreshActionUI() {
-        if let actionIndex = TriggerAction.allCases.firstIndex(of: store.triggerAction) {
-            actionPopup.selectItem(at: actionIndex)
-        }
     }
 
     private func refreshEffectiveAppsUI() {
@@ -459,6 +441,24 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         openFoldersCheckbox.state = store.openFolders ? .on : .off
         openOtherCheckbox.state = store.openOtherElements ? .on : .off
         extensionsField.isEnabled = store.openFiles
+        fileActionPopup.isEnabled = store.openFiles
+        folderActionPopup.isEnabled = store.openFolders
+        otherActionPopup.isEnabled = store.openOtherElements
+        selectAction(store.fileAction, in: fileActionPopup)
+        selectAction(store.folderAction, in: folderActionPopup)
+        selectAction(store.otherAction, in: otherActionPopup)
+    }
+
+    private func selectAction(_ action: TriggerAction, in popup: NSPopUpButton) {
+        if let index = TriggerAction.allCases.firstIndex(of: action) {
+            popup.selectItem(at: index)
+        }
+    }
+
+    private func selectedAction(from popup: NSPopUpButton) -> TriggerAction? {
+        let index = popup.indexOfSelectedItem
+        guard TriggerAction.allCases.indices.contains(index) else { return nil }
+        return TriggerAction.allCases[index]
     }
 
     private func refreshLaunchUI() {
@@ -539,11 +539,19 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         }
     }
 
-    @objc private func triggerActionChanged() {
-        let index = actionPopup.indexOfSelectedItem
-        guard TriggerAction.allCases.indices.contains(index) else { return }
-        store.triggerAction = TriggerAction.allCases[index]
-        refreshActionUI()
+    @objc private func fileActionChanged() {
+        guard let action = selectedAction(from: fileActionPopup) else { return }
+        store.fileAction = action
+    }
+
+    @objc private func folderActionChanged() {
+        guard let action = selectedAction(from: folderActionPopup) else { return }
+        store.folderAction = action
+    }
+
+    @objc private func otherActionChanged() {
+        guard let action = selectedAction(from: otherActionPopup) else { return }
+        store.otherAction = action
     }
 
     @objc private func addApps() {
@@ -649,9 +657,6 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         onPermissionRefresh()
     }
 
-    @objc private func openAutomationSettings() {
-        PermissionService.openAutomationSettings()
-    }
 
     // MARK: - NSTextFieldDelegate
 

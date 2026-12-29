@@ -6,22 +6,29 @@ final class ActionPlannerTests: XCTestCase {
     private let folder = HoverTarget(path: "/tmp/Dir", isDirectory: true)
     private let other = HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "other:button")
 
-    func testDoubleClickModeInFinder() {
-        XCTAssertEqual(ActionPlanner.plan(action: .doubleClick, target: file, frontmostBundleID: "com.apple.finder"), .finderFileOpen)
-        XCTAssertEqual(ActionPlanner.plan(action: .doubleClick, target: folder, frontmostBundleID: "com.apple.finder"), .finderFolderNavigate)
-        XCTAssertEqual(ActionPlanner.plan(action: .doubleClick, target: other, frontmostBundleID: "com.apple.finder"), .singleClick)
+    func testDefaultActionsPerTarget() {
+        let actions = TargetActions.default
+        XCTAssertEqual(ActionPlanner.action(for: file, actions: actions), .doubleClick)
+        XCTAssertEqual(ActionPlanner.action(for: folder, actions: actions), .doubleClick)
+        XCTAssertEqual(ActionPlanner.action(for: other, actions: actions), .singleClick)
+        XCTAssertEqual(ActionPlanner.plan(target: file, actions: actions), .doubleClick)
+        XCTAssertEqual(ActionPlanner.plan(target: folder, actions: actions), .doubleClick)
+        XCTAssertEqual(ActionPlanner.plan(target: other, actions: actions), .singleClick)
     }
 
-    func testDoubleClickModeInOtherApps() {
-        XCTAssertEqual(ActionPlanner.plan(action: .doubleClick, target: file, frontmostBundleID: "com.apple.TextEdit"), .doubleClick)
-        XCTAssertEqual(ActionPlanner.plan(action: .doubleClick, target: folder, frontmostBundleID: "com.apple.TextEdit"), .doubleClick)
-        XCTAssertEqual(ActionPlanner.plan(action: .doubleClick, target: other, frontmostBundleID: "com.apple.TextEdit"), .singleClick)
+    func testCustomActionsPerTarget() {
+        let actions = TargetActions(file: .singleClick, folder: .rightClick, other: .doubleClick)
+        XCTAssertEqual(ActionPlanner.plan(target: file, actions: actions), .singleClick)
+        XCTAssertEqual(ActionPlanner.plan(target: folder, actions: actions), .rightClick)
+        XCTAssertEqual(ActionPlanner.plan(target: other, actions: actions), .doubleClick)
     }
 
-    func testRightClickModeAlwaysRightClick() {
-        for target in [file, folder, other] {
-            XCTAssertEqual(ActionPlanner.plan(action: .rightClick, target: target, frontmostBundleID: "com.apple.finder"), .rightClick)
-            XCTAssertEqual(ActionPlanner.plan(action: .rightClick, target: target, frontmostBundleID: "com.apple.TextEdit"), .rightClick)
-        }
+    func testLegacyActionMigration() {
+        XCTAssertEqual(TargetActions.legacy(from: .doubleClick), .default)
+        XCTAssertEqual(TargetActions.legacy(from: nil), .default)
+        XCTAssertEqual(
+            TargetActions.legacy(from: .rightClick),
+            TargetActions(file: .rightClick, folder: .rightClick, other: .rightClick)
+        )
     }
 }
