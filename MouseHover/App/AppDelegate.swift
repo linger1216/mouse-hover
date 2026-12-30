@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !trusted {
             PermissionService.promptIfNeeded()
         }
+        UpdateService.shared.autoCheckForUpdate()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

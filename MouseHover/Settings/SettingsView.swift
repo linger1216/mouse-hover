@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTabViewDelegate {
     private let store: SettingsStore
     private let onPermissionRefresh: () -> Void
+    private let updateService: UpdateService
 
     private let presetDelays = [200, 300, 500, 800]
     private let modifierOptions: [(set: ModifierSet, title: String)] = [
@@ -66,10 +67,19 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
 
     // 配置
     private var configStatusLabel: NSTextField!
+    private var versionLabel: NSTextField!
+    private var updateStatusLabel: NSTextField!
+    private var checkUpdatesButton: NSButton!
+    private var installUpdateButton: NSButton!
 
-    init(store: SettingsStore, onPermissionRefresh: @escaping () -> Void) {
+    init(
+        store: SettingsStore,
+        onPermissionRefresh: @escaping () -> Void,
+        updateService: UpdateService = .shared
+    ) {
         self.store = store
         self.onPermissionRefresh = onPermissionRefresh
+        self.updateService = updateService
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -409,11 +419,25 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
             configHint
         ])
 
-        let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0.0"
+        let version = updateService.currentVersion
         let aboutLabel = captionLabel(lang.text(
             "MouseHover \(version) · MIT License\n原生 macOS 菜单栏悬停触发工具，事件驱动，无第三方依赖。",
             "MouseHover \(version) · MIT License\nNative macOS menu bar hover-trigger utility, event-driven, no third-party dependencies."
         ))
+        versionLabel = NSTextField(labelWithString: "")
+        versionLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        updateStatusLabel = captionLabel("")
+        checkUpdatesButton = NSButton(
+            title: lang.text("检查更新", "Check for Updates"),
+            target: self,
+            action: #selector(checkForUpdates)
+        )
+        installUpdateButton = NSButton(
+            title: lang.text("下载并安装更新", "Download & Install Update"),
+            target: self,
+            action: #selector(installAvailableUpdate)
+        )
+        installUpdateButton.bezelStyle = .rounded
         let authorLabel = captionLabel(lang.text("作者：lid.guan", "Author: lid.guan"))
         let githubButton = NSButton(
             title: "GitHub: github.com/linger1216/mouse-hover",
@@ -431,6 +455,9 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
         emailButton.contentTintColor = .linkColor
         addSection(to: stack, title: lang.text("关于", "About"), views: [
             aboutLabel,
+            versionLabel,
+            row([checkUpdatesButton, installUpdateButton]),
+            updateStatusLabel,
             authorLabel,
             githubButton,
             emailButton
@@ -494,6 +521,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
         refreshWindowUI()
         refreshLaunchUI()
         refreshPermissionUI()
+        refreshUpdateUI()
         extensionsField.stringValue = store.fileExtensions.joined(separator: ", ")
         customDelayField.stringValue = "\(store.hoverDelayMs)"
         repeatIntervalField.stringValue = "\(store.autoRepeatIntervalMs)"
@@ -1022,6 +1050,137 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
         onPermissionRefresh()
     }
 
+    // MARK: - 检查更新
+
+    func selectConfigurationTab() {
+        selectedTabIndex = 2
+        tabView?.selectTabViewItem(at: 2)
+        refreshUpdateUI()
+    }
+
+    private func refreshUpdateUI() {
+        versionLabel.stringValue = lang.text("当前版本：\(updateService.currentVersion)", "Current version: \(updateService.currentVersion)")
+        let hasUpdate = updateService.cachedRelease.map {
+            UpdateVersion.isNewer($0.version, than: updateService.currentVersion)
+        } ?? false
+        installUpdateButton.isHidden = !hasUpdate
+        if hasUpdate, let release = updateService.cachedRelease {
+            installUpdateButton.title = lang.text("下载并安装 \(release.version)", "Download & Install \(release.version)")
+            if updateStatusLabel.stringValue.isEmpty {
+                updateStatusLabel.stringValue = lang.text("发现新版本 \(release.version)", "Update \(release.version) available")
+                updateStatusLabel.textColor = .systemOrange
+            }
+        } else {
+            installUpdateButton.title = lang.text("下载并安装更新", "Download & Install Update")
+            if updateStatusLabel.stringValue.isEmpty {
+                updateStatusLabel.stringValue = lang.text("尚未检查更新", "Not checked yet")
+                updateStatusLabel.textColor = .secondaryLabelColor
+            }
+        }
+    }
+
+    private func setUpdateStatus(_ text: String, color: NSColor) {
+        updateStatusLabel.stringValue = text
+        updateStatusLabel.textColor = color
+    }
+
+    private func describeUpdateError(_ error: Error) -> String {
+        if let updateError = error as? UpdateServiceError {
+            return updateError.message(lang)
+        }
+        return error.localizedDescription
+    }
+
+    @objc private func checkForUpdates() {
+        checkUpdatesButton.isEnabled = false
+        installUpdateButton.isEnabled = false
+        setUpdateStatus(lang.text("正在检查更新…", "Checking for updates…"), color: .secondaryLabelColor)
+        updateService.checkForUpdate { [weak self] result in
+            guard let self else { return }
+            self.checkUpdatesButton.isEnabled = true
+            self.installUpdateButton.isEnabled = true
+            switch result {
+            case let .success(release?):
+                self.updateService.cachedRelease = release
+                self.installUpdateButton.isHidden = false
+                self.installUpdateButton.title = self.lang.text("下载并安装 \(release.version)", "Download & Install \(release.version)")
+                self.setUpdateStatus(
+                    self.lang.text(
+                        "发现新版本 \(release.version)（当前 \(self.updateService.currentVersion)）",
+                        "Update \(release.version) available (current \(self.updateService.currentVersion))"
+                    ),
+                    color: .systemOrange
+                )
+            case .success(nil):
+                self.updateService.cachedRelease = nil
+                self.installUpdateButton.isHidden = true
+                self.setUpdateStatus(
+                    self.lang.text(
+                        "已是最新版本（\(self.updateService.currentVersion)）",
+                        "You're up to date (\(self.updateService.currentVersion))"
+                    ),
+                    color: .systemGreen
+                )
+            case let .failure(error):
+                self.installUpdateButton.isHidden = true
+                self.setUpdateStatus(
+                    self.lang.text(
+                        "检查更新失败：\(self.describeUpdateError(error))",
+                        "Update check failed: \(self.describeUpdateError(error))"
+                    ),
+                    color: .systemRed
+                )
+            }
+        }
+    }
+
+    @objc private func installAvailableUpdate() {
+        guard let release = updateService.cachedRelease else { return }
+        checkUpdatesButton.isEnabled = false
+        installUpdateButton.isEnabled = false
+        setUpdateStatus(
+            lang.text("正在下载新版本 \(release.version)…", "Downloading \(release.version)…"),
+            color: .secondaryLabelColor
+        )
+        updateService.downloadUpdate(release) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case let .failure(error):
+                self.checkUpdatesButton.isEnabled = true
+                self.installUpdateButton.isEnabled = true
+                self.setUpdateStatus(
+                    self.lang.text(
+                        "下载失败：\(self.describeUpdateError(error))",
+                        "Download failed: \(self.describeUpdateError(error))"
+                    ),
+                    color: .systemRed
+                )
+            case let .success(dmgURL):
+                self.setUpdateStatus(lang.text("正在安装更新…", "Installing update…"), color: .secondaryLabelColor)
+                self.updateService.installUpdate(fromDMG: dmgURL, expectedVersion: release.version) { [weak self] result in
+                    guard let self else { return }
+                    switch result {
+                    case let .failure(error):
+                        self.checkUpdatesButton.isEnabled = true
+                        self.installUpdateButton.isEnabled = true
+                        self.setUpdateStatus(
+                            self.lang.text(
+                                "更新失败：\(self.describeUpdateError(error))",
+                                "Update failed: \(self.describeUpdateError(error))"
+                            ),
+                            color: .systemRed
+                        )
+                    case .success:
+                        self.setUpdateStatus(
+                            self.lang.text("更新完成，正在重启…", "Update installed; restarting…"),
+                            color: .systemGreen
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - 配置导入导出
 
     @objc private func exportConfiguration() {
@@ -1090,6 +1249,9 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
     func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
         if let item = tabViewItem, let index = tabView.tabViewItems.firstIndex(of: item) {
             selectedTabIndex = index
+            if index == 2 {
+                refreshUpdateUI()
+            }
         }
     }
 

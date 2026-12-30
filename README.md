@@ -19,6 +19,7 @@
 - Finder 返回 / 前进按钮悬停保持不动自动重复，间隔可配置（默认 `1000 ms`，范围 `200–5000 ms`）。
 - 冷却仅限制同一目标短时间重复进入；不同目标可立即触发。
 - 全局启用/停用快捷键：设置页录制/清除，按一次启用、再按一次停用（系统任意位置生效，需至少一个修饰键）。
+- 自动更新：启动后静默检查 GitHub Release（最新 tag 版本高于当前版本时在菜单提示）；关于页显示当前版本号，支持“检查更新”“下载并安装”并自动替换 App、重启。
 - 菜单栏快捷控制：状态摘要、暂停 5/30 分钟、恢复、窗口激活快捷开关、悬停时间预设、权限/事件监听状态与图标区分。
 - 配置导出/导入 JSON、恢复默认设置；开机启动（`SMAppService.mainApp`）、中英文设置、辅助功能权限引导。
 - `CGEventTap`（`listenOnly`）监听事件，不拦截系统事件；AX 查询在后台队列执行并去抖/缓存。
@@ -29,8 +30,9 @@
 
 ```bash
 ./scripts/build_app.sh release   # 构建 build/MouseHover.app 并部署到 /Applications
-./scripts/package_dmg.sh         # 生成 build/MouseHover-1.0.0.dmg
+./scripts/package_dmg.sh         # 生成 build/MouseHover-<版本>.dmg
 ./scripts/make_icon.sh           # 重新生成 Resources/MouseHover.icns
+./scripts/bump_version.sh        # 版本号末位 +1（0.1.0 -> 0.1.1）
 ```
 
 - Xcode：打开根目录 `Package.swift`，运行 `MouseHover` scheme。构建默认产出 Universal Binary（arm64 + x86_64），版本号自动写入 `Info.plist`；DMG 使用应用图标作为卷图标。
@@ -42,10 +44,24 @@ xcrun notarytool store-credentials "mousehover-notary" \
   --apple-id "you@example.com" --team-id "TEAMID" --password "app-specific-password"
 
 MOUSEHOVER_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
-NOTARY_PROFILE="mousehover-notary" ./scripts/package_dmg.sh 1.0.0
+NOTARY_PROFILE="mousehover-notary" ./scripts/package_dmg.sh 0.1.0
 ```
 
 - 没有 Developer ID 时生成的 DMG 使用本地自签名证书，仅适合本机/内部测试；他人 Mac 会被 Gatekeeper 拦截，需要手动“仍要打开”或 `xattr -dr com.apple.quarantine /Applications/MouseHover.app`。
+
+## 发布与自动更新
+
+- 版本号格式 `0.1.x`，tag 即版本号（`0.1.0`、`0.1.1`…），每次分发布补丁位 +1；`./scripts/bump_version.sh` 自动更新 `Resources/Info.plist`。
+- 自动更新读取 `https://api.github.com/repos/linger1216/mouse-hover/releases/latest` 的 `tag_name` 与 `.dmg` 资产：发现更高版本后下载、校验签名、替换当前 `.app` 并重启。
+- 推荐本地构建并发布（使用稳定本地证书签名，更新后辅助功能权限保持）：
+
+```bash
+./scripts/bump_version.sh
+./scripts/package_dmg.sh
+gh release create 0.1.1 build/MouseHover-0.1.1.dmg --title 0.1.1 --notes "MouseHover 0.1.1"
+```
+
+- 也可以创建并推送版本 tag（如 `0.1.1`），`.github/workflows/release.yml` 会构建并创建 GitHub Release 上传 DMG。注意：CI runner 生成的本地证书与之前版本不同，自动更新替换后辅助功能权限可能需要重新授予；正式分发请统一使用稳定签名身份（Developer ID 或共享证书）。
 
 ## 权限
 
@@ -98,11 +114,11 @@ NOTARY_PROFILE="mousehover-notary" ./scripts/package_dmg.sh 1.0.0
 - 文件/文件夹识别依赖 App 的 AX `AXURL` / `AXDocument`（Finder 行内列会回退读取行子元素）；未暴露 file URL 时按其他界面元素处理。
 - 生效 App 中的任意界面元素都会在悬停后执行配置动作（默认单击），可能误触按钮；建议保留触发键并只添加可信 App。
 - 返回/前进自动重复仅对 Finder 返回/前进按钮生效。
-- 本地自签名证书未做公证；对外分发请使用 Developer ID + 公证。
+- 本地自签名证书未做公证；对外分发请使用 Developer ID + 公证。自动更新依赖 GitHub Release 中存在 `.dmg` 资产；跨版本保持辅助功能权限需要稳定的代码签名身份。
 
 ## 测试
 
-- 单元测试共 **64** 个（状态机、触发键严格匹配、目标过滤、动作映射、全局快捷键、配置持久化/迁移/导入导出、HoverMonitor 时序/暂停/窗口激活/自动重复/按 App 覆盖）：
+- 单元测试共 **71** 个（状态机、触发键严格匹配、目标过滤、动作映射、全局快捷键、配置持久化/迁移/导入导出、HoverMonitor 时序/暂停/窗口激活/自动重复/按 App 覆盖、自动更新版本比较/Release 解析/下载/安装替换）：
 
 ```bash
 swift test   # 需要完整 Xcode 工具链提供 XCTest
@@ -110,7 +126,7 @@ swift test   # 需要完整 Xcode 工具链提供 XCTest
 
 - GitHub Actions：
   - `.github/workflows/tests.yml`：push `main`、PR、手动触发运行 `swift test` 与 release 构建。
-  - `.github/workflows/release.yml`：tag `v*` 或手动触发构建并上传 DMG 产物（本地签名证书，未公证）。
+  - `.github/workflows/release.yml`：版本 tag 或手动触发构建；tag 触发时创建 GitHub Release 并上传 DMG 资产（若 Release 已存在则跳过，便于本地先发布）；同时上传 Actions artifact。
 - 已用本地测试进程在真实 Finder 验证：整行文件/文件夹识别、窗口激活、路径栏/边栏/返回按钮单击、快速下钻、返回按钮自动重复、滑动暂停、合成单击/双击。
 - 设置页冒烟：三标签页、App 覆盖规则、所有 App 开关、严格匹配、窗口激活子选项、App 选择器与英文切换通过。
 - 未验证：`SMAppService` 注册、多显示器/Stage Manager、完整 Xcode `xcodebuild` 构建。

@@ -19,6 +19,7 @@ Native macOS menu bar utility: hover over files, folders, or any other UI elemen
 - Finder Back/Forward buttons auto-repeat while hovered and stationary (default `1000 ms`, range `200–5000 ms`).
 - Cooldown only throttles re-entering the same target; different targets trigger immediately.
 - Global enable/disable shortcut: record/clear in settings; press once to enable, again to disable (works anywhere; requires at least one modifier).
+- Auto-update: silent GitHub Release check at launch (menu hint when a newer tag exists); the About page shows the current version and provides “Check for Updates” / “Download & Install”, replacing the app and relaunching automatically.
 - Menu bar quick controls: status summary, pause 5/30 minutes, resume, activation toggle, hover-delay presets, permission/event-tap status and distinct icon states.
 - JSON config export/import, reset to defaults; launch at login (`SMAppService.mainApp`), Chinese/English settings, Accessibility permission guidance.
 - `CGEventTap` (`listenOnly`) never blocks system events; AX queries run off the main thread with debounce/cache.
@@ -29,8 +30,9 @@ Requires macOS 13+, Swift 5.9+, Xcode 15+.
 
 ```bash
 ./scripts/build_app.sh release   # build build/MouseHover.app and deploy to /Applications
-./scripts/package_dmg.sh         # create build/MouseHover-1.0.0.dmg
+./scripts/package_dmg.sh         # create build/MouseHover-<version>.dmg
 ./scripts/make_icon.sh           # regenerate Resources/MouseHover.icns
+./scripts/bump_version.sh        # increment patch version (0.1.0 -> 0.1.1)
 ```
 
 - Xcode: open `Package.swift` at the repo root and run the `MouseHover` scheme. Builds a Universal Binary (arm64 + x86_64) by default, writes the version into `Info.plist`, and uses the app icon as the DMG volume icon.
@@ -42,10 +44,24 @@ xcrun notarytool store-credentials "mousehover-notary" \
   --apple-id "you@example.com" --team-id "TEAMID" --password "app-specific-password"
 
 MOUSEHOVER_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
-NOTARY_PROFILE="mousehover-notary" ./scripts/package_dmg.sh 1.0.0
+NOTARY_PROFILE="mousehover-notary" ./scripts/package_dmg.sh 0.1.0
 ```
 
 - Without a Developer ID, the DMG is signed with the local self-signed certificate and is only suitable for local/internal testing; other Macs get a Gatekeeper block and need manual “Open Anyway” or `xattr -dr com.apple.quarantine /Applications/MouseHover.app`.
+
+## Release & Auto-Update
+
+- Version format is `0.1.x`; the tag is the version (`0.1.0`, `0.1.1`, …) with the patch number incremented on each release. `./scripts/bump_version.sh` updates `Resources/Info.plist`.
+- Auto-update reads `tag_name` and the `.dmg` asset from `https://api.github.com/repos/linger1216/mouse-hover/releases/latest`: if newer, it downloads, verifies the signature, replaces the current `.app`, and relaunches.
+- Recommended local release flow (stable local signing certificate keeps Accessibility permission across updates):
+
+```bash
+./scripts/bump_version.sh
+./scripts/package_dmg.sh
+gh release create 0.1.1 build/MouseHover-0.1.1.dmg --title 0.1.1 --notes "MouseHover 0.1.1"
+```
+
+- Alternatively push a version tag (e.g. `0.1.1`); `.github/workflows/release.yml` builds and creates a GitHub Release with the DMG asset. Note: the local certificate generated on a CI runner differs from previous builds, so Accessibility permission may need to be re-granted after an auto-update; use a stable signing identity for public releases.
 
 ## Permissions
 
@@ -98,11 +114,11 @@ Legacy keys (`openTarget`, `monitoredApp`, `triggerAction`, `openSidebarItems`, 
 - File/folder detection relies on the app’s AX `AXURL` / `AXDocument` (Finder list rows fall back to row children); elements without a file URL are treated as other UI elements.
 - Any UI element in an effective app receives its configured action on hover (single-click by default), which may click unintended buttons; keep a trigger key and only add trusted apps.
 - Back/Forward auto-repeat applies only to Finder Back/Forward buttons.
-- The local self-signed certificate is not notarized; use Developer ID + notarization for public distribution.
+- The local self-signed certificate is not notarized; use Developer ID + notarization for public distribution. Auto-update requires a `.dmg` asset in GitHub Releases; preserving Accessibility permission across versions requires a stable code-signing identity.
 
 ## Tests
 
-- **64** unit tests (state machine, strict trigger matching, target filter, action planning, global hotkey, settings persistence/migration/import-export, HoverMonitor timing/pause/activation/auto-repeat/per-app overrides):
+- **71** unit tests (state machine, strict trigger matching, target filter, action planning, global hotkey, settings persistence/migration/import-export, HoverMonitor timing/pause/activation/auto-repeat/per-app overrides, update version comparison/Release parsing/download/install replacement):
 
 ```bash
 swift test   # requires a full Xcode toolchain providing XCTest
@@ -110,7 +126,7 @@ swift test   # requires a full Xcode toolchain providing XCTest
 
 - GitHub Actions:
   - `.github/workflows/tests.yml`: runs `swift test` and a release build on push to `main`, PRs, and manual dispatch.
-  - `.github/workflows/release.yml`: builds and uploads a DMG artifact on `v*` tags or manual dispatch (local certificate, not notarized).
+  - `.github/workflows/release.yml`: builds and publishes a GitHub Release with the DMG asset on version tags (skips if the Release already exists), and uploads an Actions artifact.
 - Verified locally against real Finder with a test process: whole-row file/folder detection, window activation, path bar/sidebar/Back button single-click, rapid drill-down, Back button auto-repeat, slide pause, synthetic single/double-click.
 - Settings smoke: three tabs, per-app override, All Apps, strict matching, window activation sub-options, app picker, and English switch.
 - Not verified: `SMAppService` registration, multi-display/Stage Manager, full `xcodebuild` build.

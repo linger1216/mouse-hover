@@ -2,11 +2,11 @@ name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["*"]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-dmg:
@@ -20,7 +20,20 @@ jobs:
       - name: Show Swift version
         run: swift --version
 
+      - name: Check existing release
+        id: existing
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build DMG
+        if: steps.existing.outputs.exists != 'true'
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
@@ -29,7 +42,16 @@ jobs:
           fi
           ./scripts/package_dmg.sh "$VERSION"
 
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') && steps.existing.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" build/MouseHover-*.dmg \
+            --title "${GITHUB_REF_NAME}" --notes "MouseHover ${GITHUB_REF_NAME}" --latest
+
       - name: Upload DMG artifact
+        if: steps.existing.outputs.exists != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: MouseHover-dmg

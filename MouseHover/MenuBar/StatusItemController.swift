@@ -9,6 +9,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var pause5Item: NSMenuItem?
     private var pause30Item: NSMenuItem?
     private var resumeItem: NSMenuItem?
+    private var updateItem: NSMenuItem?
     private var activateWindowItem: NSMenuItem?
     private var delayRootItem: NSMenuItem?
     private var delayMenuItems: [(delay: Int, item: NSMenuItem)] = []
@@ -18,6 +19,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var settingsItem: NSMenuItem?
     private var quitItem: NSMenuItem?
     private var settingsWindow: NSWindow?
+    private var settingsController: SettingsViewController?
+    private var updateObserver: NSObjectProtocol?
 
     private let presetDelays = [200, 300, 500, 800]
 
@@ -25,6 +28,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         self.store = store
         self.monitor = monitor
         super.init()
+    }
+
+    deinit {
+        if let observer = updateObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     func setup() {
@@ -58,6 +67,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         resumeItem = resume
 
         menu.addItem(.separator())
+
+        let updateItem = NSMenuItem(title: "", action: #selector(openAvailableUpdate), keyEquivalent: "")
+        updateItem.target = self
+        updateItem.isHidden = true
+        menu.addItem(updateItem)
+        self.updateItem = updateItem
 
         let activateWindow = NSMenuItem(title: "", action: #selector(toggleActivateWindow), keyEquivalent: "")
         activateWindow.target = self
@@ -110,6 +125,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 self?.refreshMenu()
             }
         }
+        updateObserver = NotificationCenter.default.addObserver(
+            forName: .mouseHoverUpdateAvailable,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refreshMenu()
+        }
         refreshMenu()
     }
 
@@ -152,6 +174,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         pause5Item?.isHidden = !store.enabled || paused
         pause30Item?.isHidden = !store.enabled || paused
         resumeItem?.isHidden = !store.enabled || !paused
+
+        if let release = UpdateService.shared.cachedRelease,
+           UpdateVersion.isNewer(release.version, than: UpdateService.shared.currentVersion)
+        {
+            updateItem?.title = lang.text(
+                "发现新版本 \(release.version)（点击更新）",
+                "Update \(release.version) available (click to update)"
+            )
+            updateItem?.isHidden = false
+        } else {
+            updateItem?.isHidden = true
+        }
 
         activateWindowItem?.title = lang.text("悬停激活未激活窗口", "Activate inactive window on hover")
         activateWindowItem?.state = store.activateInactiveWindow ? .on : .off
@@ -276,12 +310,21 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         PermissionService.openAccessibilitySettings()
     }
 
+    @objc private func openAvailableUpdate() {
+        presentSettings(selectConfigTab: true)
+    }
+
     @objc private func showSettings() {
+        presentSettings(selectConfigTab: false)
+    }
+
+    private func presentSettings(selectConfigTab: Bool) {
         monitor.ensureEventTapRunning()
         if settingsWindow == nil {
             let controller = SettingsViewController(store: store) { [weak self] in
                 self?.monitor.ensureEventTapRunning()
             }
+            settingsController = controller
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 620, height: 700),
                 styleMask: [.titled, .closable, .miniaturizable],
@@ -293,6 +336,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindow = window
+        }
+        if selectConfigTab {
+            settingsController?.selectConfigurationTab()
         }
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
