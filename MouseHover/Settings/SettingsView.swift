@@ -369,7 +369,27 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
             "MouseHover \(version) · MIT License\n原生 macOS 菜单栏悬停触发工具，事件驱动，无第三方依赖。",
             "MouseHover \(version) · MIT License\nNative macOS menu bar hover-trigger utility, event-driven, no third-party dependencies."
         ))
-        addSection(to: stack, title: lang.text("关于", "About"), views: [aboutLabel])
+        let authorLabel = captionLabel(lang.text("作者：lid.guan", "Author: lid.guan"))
+        let githubButton = NSButton(
+            title: "GitHub: github.com/linger1216/mouse-hover",
+            target: self,
+            action: #selector(openGitHub)
+        )
+        githubButton.isBordered = false
+        githubButton.contentTintColor = .linkColor
+        let emailButton = NSButton(
+            title: "Email: lid.guan@gmail.com",
+            target: self,
+            action: #selector(openEmail)
+        )
+        emailButton.isBordered = false
+        emailButton.contentTintColor = .linkColor
+        addSection(to: stack, title: lang.text("关于", "About"), views: [
+            aboutLabel,
+            authorLabel,
+            githubButton,
+            emailButton
+        ])
     }
 
     // MARK: - 构建辅助
@@ -862,6 +882,18 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
             )
         }
         refreshLaunchUI()
+    }
+
+    @objc private func openGitHub() {
+        if let url = URL(string: "https://github.com/linger1216/mouse-hover") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func openEmail() {
+        if let url = URL(string: "mailto:lid.guan@gmail.com") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     @objc private func openAccessibilitySettings() {

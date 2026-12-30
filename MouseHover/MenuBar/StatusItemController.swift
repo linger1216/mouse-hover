@@ -142,17 +142,16 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             statusText = summary
         }
         statusInfoItem?.title = statusText
-        enabledItem?.title = store.enabled
-            ? lang.text("已启用", "Enabled")
-            : lang.text("已停用", "Disabled")
+        enabledItem?.title = lang.text("启用 MouseHover", "Enable MouseHover")
         enabledItem?.state = store.enabled ? .on : .off
 
         pause5Item?.title = lang.text("暂停 5 分钟", "Pause 5 minutes")
         pause30Item?.title = lang.text("暂停 30 分钟", "Pause 30 minutes")
         resumeItem?.title = lang.text("恢复监听", "Resume")
-        pause5Item?.isHidden = paused
-        pause30Item?.isHidden = paused
-        resumeItem?.isHidden = !paused
+        // 已停用时隐藏暂停/恢复项，避免出现无意义的暂停选项
+        pause5Item?.isHidden = !store.enabled || paused
+        pause30Item?.isHidden = !store.enabled || paused
+        resumeItem?.isHidden = !store.enabled || !paused
 
         activateWindowItem?.title = lang.text("悬停激活未激活窗口", "Activate inactive window on hover")
         activateWindowItem?.state = store.activateInactiveWindow ? .on : .off
