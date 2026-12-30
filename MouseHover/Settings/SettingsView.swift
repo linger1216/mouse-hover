@@ -25,6 +25,12 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
     private var strictCheckbox: NSButton!
     private var triggerSummaryLabel: NSTextField!
     private var triggerWarningLabel: NSTextField!
+    private var hotkeyDisplayLabel: NSTextField!
+    private var recordHotkeyButton: NSButton!
+    private var clearHotkeyButton: NSButton!
+    private var hotkeyErrorLabel: NSTextField!
+    private var hotkeyMonitor: Any?
+    private var windowCloseObserver: NSObjectProtocol?
 
     private var delayPopup: NSPopUpButton!
     private var customDelayRow: NSStackView!
@@ -84,9 +90,33 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
         refreshAll()
     }
 
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        if windowCloseObserver == nil, let window = view.window {
+            windowCloseObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                self?.stopRecordingHotkey()
+            }
+        }
+    }
+
+    deinit {
+        if let monitor = hotkeyMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        if let observer = windowCloseObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        store.isRecordingHotkey = false
+    }
+
     // MARK: - 界面构建
 
     private func rebuildContent() {
+        stopRecordingHotkey()
         view.subviews.forEach { $0.removeFromSuperview() }
         modifierCheckboxes = []
 
@@ -192,6 +222,21 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
         triggerViews.append(triggerSummaryLabel)
         triggerViews.append(triggerWarningLabel)
         addSection(to: stack, title: lang.text("触发键", "Trigger Key"), views: triggerViews)
+
+        hotkeyDisplayLabel = NSTextField(labelWithString: "")
+        hotkeyDisplayLabel.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
+        recordHotkeyButton = NSButton(title: lang.text("录制快捷键", "Record Shortcut"), target: self, action: #selector(toggleRecordHotkey))
+        clearHotkeyButton = NSButton(title: lang.text("清除", "Clear"), target: self, action: #selector(clearHotkey))
+        hotkeyErrorLabel = captionLabel("", color: .systemOrange)
+        let hotkeyHint = captionLabel(lang.text(
+            "全局启用/停用快捷键：按一次启用，再按一次停用（系统任意位置生效）；需至少一个修饰键（⌘ / ⌥ / ⌃ / ⇧）。录制时按 Esc 取消。",
+            "Global enable/disable shortcut: press once to enable, again to disable (works anywhere); requires at least one modifier (⌘ / ⌥ / ⌃ / ⇧). Press Esc while recording to cancel."
+        ))
+        addSection(to: stack, title: lang.text("启用/停用快捷键", "Enable/Disable Shortcut"), views: [
+            row([NSTextField(labelWithString: lang.text("当前快捷键", "Current shortcut")), hotkeyDisplayLabel, recordHotkeyButton, clearHotkeyButton]),
+            hotkeyErrorLabel,
+            hotkeyHint
+        ])
 
         delayPopup = NSPopUpButton(frame: .zero, pullsDown: false)
         delayPopup.addItems(withTitles: presetDelays.map { "\($0) ms" } + [lang.text("自定义…", "Custom…")])
@@ -442,6 +487,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
     private func refreshAll() {
         refreshLanguageUI()
         refreshTriggerUI()
+        refreshHotkeyUI()
         refreshDelayUI()
         refreshEffectiveAppsUI()
         refreshTargetUI()
@@ -451,6 +497,21 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
         extensionsField.stringValue = store.fileExtensions.joined(separator: ", ")
         customDelayField.stringValue = "\(store.hoverDelayMs)"
         repeatIntervalField.stringValue = "\(store.autoRepeatIntervalMs)"
+    }
+
+    private func refreshHotkeyUI() {
+        if let hotkey = store.hotkey {
+            hotkeyDisplayLabel.stringValue = hotkey.displayString
+        } else {
+            hotkeyDisplayLabel.stringValue = lang.text("未设置", "Not set")
+        }
+        clearHotkeyButton.isEnabled = store.hotkey != nil
+        recordHotkeyButton.title = hotkeyMonitor != nil
+            ? lang.text("按下快捷键…（Esc 取消）", "Press shortcut… (Esc to cancel)")
+            : lang.text("录制快捷键", "Record Shortcut")
+        if hotkeyMonitor == nil {
+            hotkeyErrorLabel.isHidden = true
+        }
     }
 
     private func refreshLanguageUI() {
@@ -672,6 +733,62 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
         rebuildContent()
         view.window?.title = selected.text("MouseHover 设置", "MouseHover Settings")
         view.window?.makeFirstResponder(nil)
+    }
+
+    @objc private func toggleRecordHotkey() {
+        if hotkeyMonitor != nil {
+            stopRecordingHotkey()
+            refreshHotkeyUI()
+        } else {
+            startRecordingHotkey()
+        }
+    }
+
+    @objc private func clearHotkey() {
+        stopRecordingHotkey()
+        store.setHotkey(nil)
+        refreshHotkeyUI()
+    }
+
+    private func startRecordingHotkey() {
+        stopRecordingHotkey()
+        store.isRecordingHotkey = true
+        hotkeyErrorLabel.isHidden = true
+        hotkeyDisplayLabel.stringValue = lang.text("等待输入…", "Waiting…")
+        recordHotkeyButton.title = lang.text("按下快捷键…（Esc 取消）", "Press shortcut… (Esc to cancel)")
+        hotkeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            if event.keyCode == 53 {
+                self.stopRecordingHotkey()
+                self.refreshHotkeyUI()
+                return nil
+            }
+            let modifiers = Hotkey.modifiers(from: event.modifierFlags)
+            if modifiers.isEmpty {
+                self.hotkeyErrorLabel.stringValue = self.lang.text(
+                    "请按住至少一个修饰键（⌘ / ⌥ / ⌃ / ⇧）",
+                    "Hold at least one modifier (⌘ / ⌥ / ⌃ / ⇧)"
+                )
+                self.hotkeyErrorLabel.isHidden = false
+                return nil
+            }
+            let hotkey = Hotkey(keyCode: event.keyCode, modifiers: modifiers)
+            self.store.setHotkey(hotkey)
+            self.stopRecordingHotkey()
+            self.refreshHotkeyUI()
+            return nil
+        }
+    }
+
+    private func stopRecordingHotkey() {
+        if let monitor = hotkeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            hotkeyMonitor = nil
+        }
+        store.isRecordingHotkey = false
+        if recordHotkeyButton != nil {
+            recordHotkeyButton.title = lang.text("录制快捷键", "Record Shortcut")
+        }
     }
 
     @objc private func noTriggerChanged() {

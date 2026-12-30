@@ -208,6 +208,35 @@ final class HoverMonitorTests: XCTestCase {
         XCTAssertEqual(opener.performed, [.singleClick])
     }
 
+    func testGlobalHotkeyTogglesEnabledAndIgnoresAutorepeatAndRecording() {
+        store.setHotkey(Hotkey(keyCode: 4, modifiers: [.option, .command]))
+        XCTAssertTrue(store.enabled)
+
+        let press = CGEvent(keyboardEventSource: nil, virtualKey: 4, keyDown: true)!
+        press.flags = [.maskAlternate, .maskCommand]
+        monitor.handleEvent(type: .keyDown, event: press)
+        XCTAssertFalse(store.enabled)
+
+        // 自动重复与录制状态不触发
+        press.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        monitor.handleEvent(type: .keyDown, event: press)
+        XCTAssertFalse(store.enabled)
+
+        press.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        store.isRecordingHotkey = true
+        monitor.handleEvent(type: .keyDown, event: press)
+        XCTAssertFalse(store.enabled)
+
+        store.isRecordingHotkey = false
+        monitor.handleEvent(type: .keyDown, event: press)
+        XCTAssertTrue(store.enabled)
+
+        // 多余修饰键不匹配
+        press.flags = [.maskAlternate, .maskCommand, .maskShift]
+        monitor.handleEvent(type: .keyDown, event: press)
+        XCTAssertTrue(store.enabled)
+    }
+
     func testAutoRepeatFiresMultipleTimesWhileStationary() {
         store.autoRepeatIntervalMs = 200
         let target = HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "toolbar:返回", autoRepeat: true)

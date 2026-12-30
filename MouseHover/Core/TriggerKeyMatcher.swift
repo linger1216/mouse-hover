@@ -21,17 +21,23 @@ struct ModifierSet: OptionSet, Hashable {
         self.rawValue = rawValue
     }
 
+    private static let displayEntries: [(ModifierSet, String, String)] = [
+        (.control, "⌃", "Control"),
+        (.option, "⌥", "Option"),
+        (.shift, "⇧", "Shift"),
+        (.command, "⌘", "Command")
+    ]
+
+    /// 形如 "⌥⌘"（仅符号）。
+    var symbolLabel: String {
+        Self.displayEntries.filter { contains($0.0) }.map(\.1).joined()
+    }
+
     /// 形如 "⌥⌘ Option+Command"，空集合返回 "无"。
     var displayLabel: String {
         if isEmpty { return "无" }
-        let entries: [(ModifierSet, String, String)] = [
-            (.control, "⌃", "Control"),
-            (.option, "⌥", "Option"),
-            (.shift, "⇧", "Shift"),
-            (.command, "⌘", "Command")
-        ]
-        let symbols = entries.filter { contains($0.0) }.map(\.1).joined()
-        let names = entries.filter { contains($0.0) }.map(\.2).joined(separator: "+")
+        let symbols = symbolLabel
+        let names = Self.displayEntries.filter { contains($0.0) }.map(\.2).joined(separator: "+")
         return "\(symbols) \(names)"
     }
 }

@@ -18,6 +18,7 @@
 - **悬停激活未激活窗口**（默认关闭）：悬停在未激活窗口达到延迟后将其激活到前台，不发送点击；可选“任意 App（不受生效 App 限制）”“激活后继续执行目标动作”，激活后 0.5 秒保护期防止误点。
 - Finder 返回 / 前进按钮悬停保持不动自动重复，间隔可配置（默认 `1000 ms`，范围 `200–5000 ms`）。
 - 冷却仅限制同一目标短时间重复进入；不同目标可立即触发。
+- 全局启用/停用快捷键：设置页录制/清除，按一次启用、再按一次停用（系统任意位置生效，需至少一个修饰键）。
 - 菜单栏快捷控制：状态摘要、暂停 5/30 分钟、恢复、窗口激活快捷开关、悬停时间预设、权限/事件监听状态与图标区分。
 - 配置导出/导入 JSON、恢复默认设置；开机启动（`SMAppService.mainApp`）、中英文设置、辅助功能权限引导。
 - `CGEventTap`（`listenOnly`）监听事件，不拦截系统事件；AX 查询在后台队列执行并去抖/缓存。
@@ -73,6 +74,7 @@ NOTARY_PROFILE="mousehover-notary" ./scripts/package_dmg.sh 1.0.0
 | `enabled` | `true` | 总开关 |
 | `triggerModifiers` | `Option` | 修饰键组合；空集合 = 无触发键 |
 | `strictTriggerModifiers` | `false` | 是否严格匹配（不允许多余修饰键） |
+| `hotkeyKeyCode` / `hotkeyModifiers` | `-1` / `0` | 全局启用/停用快捷键（keyCode 与修饰键位；-1 表示未设置） |
 | `hoverDelayMs` | `300` | 悬停时间（100–2000 ms） |
 | `autoRepeatIntervalMs` | `1000` | 返回/前进自动重复间隔（200–5000 ms） |
 | `effectiveBundleIDs` | `["com.apple.finder"]` | 生效 App 的 bundleIdentifier 列表 |
@@ -100,7 +102,7 @@ NOTARY_PROFILE="mousehover-notary" ./scripts/package_dmg.sh 1.0.0
 
 ## 测试
 
-- 单元测试共 **59** 个（状态机、触发键严格匹配、目标过滤、动作映射、配置持久化/迁移/导入导出、HoverMonitor 时序/暂停/窗口激活/自动重复/按 App 覆盖）：
+- 单元测试共 **64** 个（状态机、触发键严格匹配、目标过滤、动作映射、全局快捷键、配置持久化/迁移/导入导出、HoverMonitor 时序/暂停/窗口激活/自动重复/按 App 覆盖）：
 
 ```bash
 swift test   # 需要完整 Xcode 工具链提供 XCTest

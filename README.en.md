@@ -18,6 +18,7 @@ Native macOS menu bar utility: hover over files, folders, or any other UI elemen
 - **Activate inactive window on hover** (off by default): resting on an inactive window brings it to front without clicking; options for “any app (ignore Effective Apps)” and “continue with target action after activation”; a 0.5 s post-activation grace period prevents accidental clicks.
 - Finder Back/Forward buttons auto-repeat while hovered and stationary (default `1000 ms`, range `200–5000 ms`).
 - Cooldown only throttles re-entering the same target; different targets trigger immediately.
+- Global enable/disable shortcut: record/clear in settings; press once to enable, again to disable (works anywhere; requires at least one modifier).
 - Menu bar quick controls: status summary, pause 5/30 minutes, resume, activation toggle, hover-delay presets, permission/event-tap status and distinct icon states.
 - JSON config export/import, reset to defaults; launch at login (`SMAppService.mainApp`), Chinese/English settings, Accessibility permission guidance.
 - `CGEventTap` (`listenOnly`) never blocks system events; AX queries run off the main thread with debounce/cache.
@@ -73,6 +74,7 @@ Stored in `UserDefaults` (`com.mousehover.app`), applied immediately.
 | `enabled` | `true` | Master switch |
 | `triggerModifiers` | `Option` | Modifier combination; empty = no trigger key |
 | `strictTriggerModifiers` | `false` | Strict matching (no extra modifiers) |
+| `hotkeyKeyCode` / `hotkeyModifiers` | `-1` / `0` | Global enable/disable shortcut (keyCode and modifier bits; -1 = unset) |
 | `hoverDelayMs` | `300` | Hover delay (100–2000 ms) |
 | `autoRepeatIntervalMs` | `1000` | Back/Forward auto-repeat interval (200–5000 ms) |
 | `effectiveBundleIDs` | `["com.apple.finder"]` | Effective app bundle identifiers |
@@ -100,7 +102,7 @@ Legacy keys (`openTarget`, `monitoredApp`, `triggerAction`, `openSidebarItems`, 
 
 ## Tests
 
-- **59** unit tests (state machine, strict trigger matching, target filter, action planning, settings persistence/migration/import-export, HoverMonitor timing/pause/activation/auto-repeat/per-app overrides):
+- **64** unit tests (state machine, strict trigger matching, target filter, action planning, global hotkey, settings persistence/migration/import-export, HoverMonitor timing/pause/activation/auto-repeat/per-app overrides):
 
 ```bash
 swift test   # requires a full Xcode toolchain providing XCTest

@@ -149,7 +149,8 @@ final class HoverMonitor {
             (CGEventMask(1) << CGEventType.leftMouseUp.rawValue) |
             (CGEventMask(1) << CGEventType.leftMouseDragged.rawValue) |
             (CGEventMask(1) << CGEventType.flagsChanged.rawValue) |
-            (CGEventMask(1) << CGEventType.scrollWheel.rawValue)
+            (CGEventMask(1) << CGEventType.scrollWheel.rawValue) |
+            (CGEventMask(1) << CGEventType.keyDown.rawValue)
 
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -230,6 +231,8 @@ final class HoverMonitor {
             apply(machine.handle(.dragBegan(now: now)))
         case .leftMouseUp:
             handleMouseMotion(at: event.location, now: now)
+        case .keyDown:
+            handleHotkey(event)
         case .flagsChanged:
             let satisfied = TriggerKeyMatcher.isSatisfied(
                 required: store.triggerModifiers,
@@ -247,6 +250,22 @@ final class HoverMonitor {
         default:
             break
         }
+    }
+
+    /// 全局启用/停用快捷键：按一次启用，再按一次停用。
+    private func handleHotkey(_ event: CGEvent) {
+        guard !store.isRecordingHotkey, let hotkey = store.hotkey else { return }
+        guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
+        let keyCode = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
+        let modifiers = ModifierSet(flags: event.flags)
+        guard hotkey.matches(keyCode: keyCode, modifiers: modifiers) else { return }
+        if store.enabled {
+            store.enabled = false
+        } else {
+            resume()
+            store.enabled = true
+        }
+        onStateChange?()
     }
 
     /// 鼠标滑动期间不做判断：立即取消待触发，停稳 settleInterval 后才评估当前位置。

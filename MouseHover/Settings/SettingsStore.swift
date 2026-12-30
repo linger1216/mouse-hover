@@ -14,6 +14,8 @@ final class SettingsStore {
         static let triggerModifiers = "triggerModifiers"
         static let strictTriggerModifiers = "strictTriggerModifiers"
         static let hoverDelayMs = "hoverDelayMs"
+        static let hotkeyKeyCode = "hotkeyKeyCode"
+        static let hotkeyModifiers = "hotkeyModifiers"
         static let autoRepeatIntervalMs = "autoRepeatIntervalMs"
         static let legacyOpenTarget = "openTarget"
         static let openFiles = "openFiles"
@@ -226,6 +228,32 @@ final class SettingsStore {
         )
     }
 
+    /// 全局启用/停用快捷键（keyCode + 修饰键）。
+    var hotkeyKeyCode: Int {
+        didSet {
+            guard !isLoading, hotkeyKeyCode != oldValue else { return }
+            defaults.set(hotkeyKeyCode, forKey: Key.hotkeyKeyCode)
+            notifyChange()
+        }
+    }
+
+    var hotkeyModifiers: ModifierSet {
+        didSet {
+            guard !isLoading, hotkeyModifiers != oldValue else { return }
+            defaults.set(NSNumber(value: hotkeyModifiers.rawValue), forKey: Key.hotkeyModifiers)
+            notifyChange()
+        }
+    }
+
+    /// 记录快捷键时暂停全局快捷键响应（不持久化）。
+    var isRecordingHotkey = false
+
+    var hotkey: Hotkey? {
+        guard hotkeyKeyCode >= 0, hotkeyKeyCode <= Int(UInt16.max) else { return nil }
+        let hotkey = Hotkey(keyCode: UInt16(hotkeyKeyCode), modifiers: hotkeyModifiers)
+        return hotkey.isValid ? hotkey : nil
+    }
+
     /// 非持久化 UI 状态：开机启动注册失败原因。
     var launchAtLoginError: String?
 
@@ -252,6 +280,19 @@ final class SettingsStore {
             hoverDelayMs = min(max(value, Self.minHoverDelayMs), Self.maxHoverDelayMs)
         } else {
             hoverDelayMs = Self.defaultHoverDelayMs
+        }
+
+        if let value = defaults.object(forKey: Key.hotkeyKeyCode) as? Int,
+           value >= 0, value <= Int(UInt16.max)
+        {
+            hotkeyKeyCode = value
+        } else {
+            hotkeyKeyCode = -1
+        }
+        if let number = defaults.object(forKey: Key.hotkeyModifiers) as? NSNumber {
+            hotkeyModifiers = ModifierSet(rawValue: number.uint64Value).intersection(.supported)
+        } else {
+            hotkeyModifiers = []
         }
 
         if let value = defaults.object(forKey: Key.autoRepeatIntervalMs) as? Int {
@@ -325,6 +366,16 @@ final class SettingsStore {
         isLoading = false
     }
 
+    func setHotkey(_ hotkey: Hotkey?) {
+        if let hotkey, hotkey.isValid {
+            hotkeyKeyCode = Int(hotkey.keyCode)
+            hotkeyModifiers = hotkey.modifiers
+        } else {
+            hotkeyKeyCode = -1
+            hotkeyModifiers = []
+        }
+    }
+
     func actionOverride(for bundleID: String) -> AppActionOverride {
         guard let raw = appActionOverrides[bundleID], let value = AppActionOverride(rawValue: raw) else {
             return .inherit
@@ -359,6 +410,8 @@ final class SettingsStore {
         var enabled: Bool
         var triggerModifiers: UInt64
         var strictTriggerModifiers: Bool
+        var hotkeyKeyCode: Int?
+        var hotkeyModifiers: UInt64?
         var hoverDelayMs: Int
         var autoRepeatIntervalMs: Int
         var effectiveBundleIDs: [String]
@@ -383,6 +436,8 @@ final class SettingsStore {
             enabled: enabled,
             triggerModifiers: triggerModifiers.rawValue,
             strictTriggerModifiers: strictTriggerModifiers,
+            hotkeyKeyCode: hotkeyKeyCode,
+            hotkeyModifiers: hotkeyModifiers.rawValue,
             hoverDelayMs: hoverDelayMs,
             autoRepeatIntervalMs: autoRepeatIntervalMs,
             effectiveBundleIDs: effectiveBundleIDs,
@@ -416,6 +471,8 @@ final class SettingsStore {
             enabled: true,
             triggerModifiers: ModifierSet([.option]).rawValue,
             strictTriggerModifiers: false,
+            hotkeyKeyCode: -1,
+            hotkeyModifiers: 0,
             hoverDelayMs: Self.defaultHoverDelayMs,
             autoRepeatIntervalMs: Self.defaultAutoRepeatIntervalMs,
             effectiveBundleIDs: ["com.apple.finder"],
@@ -440,6 +497,12 @@ final class SettingsStore {
         enabled = exported.enabled
         triggerModifiers = ModifierSet(rawValue: exported.triggerModifiers).intersection(.supported)
         strictTriggerModifiers = exported.strictTriggerModifiers
+        if let code = exported.hotkeyKeyCode, code >= 0, code <= Int(UInt16.max) {
+            hotkeyKeyCode = code
+        } else {
+            hotkeyKeyCode = -1
+        }
+        hotkeyModifiers = ModifierSet(rawValue: exported.hotkeyModifiers ?? 0).intersection(.supported)
         hoverDelayMs = exported.hoverDelayMs
         autoRepeatIntervalMs = exported.autoRepeatIntervalMs
         effectiveBundleIDs = Self.normalizeBundleIDs(exported.effectiveBundleIDs)

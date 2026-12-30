@@ -35,6 +35,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(store.effectiveAllApps)
         XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertTrue(store.appActionOverrides.isEmpty)
+        XCTAssertNil(store.hotkey)
         XCTAssertEqual(store.fileExtensions, [])
         XCTAssertFalse(store.launchAtLogin)
         XCTAssertEqual(store.fileAction, .doubleClick)
@@ -61,6 +62,7 @@ final class SettingsStoreTests: XCTestCase {
         store.effectiveAllApps = true
         store.effectiveBundleIDs = ["com.apple.finder", "com.apple.TextEdit"]
         store.setActionOverride(.singleClick, for: "com.apple.TextEdit")
+        store.setHotkey(Hotkey(keyCode: 4, modifiers: [.option, .command]))
         store.fileExtensions = ["pdf", "docx"]
         store.launchAtLogin = true
         store.fileAction = .singleClick
@@ -83,6 +85,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.effectiveAllApps)
         XCTAssertEqual(reloaded.effectiveBundleIDs, ["com.apple.finder", "com.apple.TextEdit"])
         XCTAssertEqual(reloaded.actionOverride(for: "com.apple.TextEdit"), .singleClick)
+        XCTAssertEqual(reloaded.hotkey, Hotkey(keyCode: 4, modifiers: [.option, .command]))
         XCTAssertEqual(reloaded.actionOverride(for: "com.apple.finder"), .inherit)
         XCTAssertEqual(reloaded.fileExtensions, ["pdf", "docx"])
         XCTAssertTrue(reloaded.launchAtLogin)
@@ -132,6 +135,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(store.effectiveAllApps)
         XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertTrue(store.appActionOverrides.isEmpty)
+        XCTAssertNil(store.hotkey)
 
         defaults.removePersistentDomain(forName: suiteName)
         defaults.set(false, forKey: "openSidebarItems")
@@ -209,6 +213,7 @@ final class SettingsStoreTests: XCTestCase {
         store.effectiveBundleIDs = ["com.apple.finder", "com.apple.TextEdit"]
         store.effectiveAllApps = true
         store.setActionOverride(.rightClick, for: "com.apple.TextEdit")
+        store.setHotkey(Hotkey(keyCode: 37, modifiers: [.control, .shift]))
         store.openFiles = false
         store.openFolders = true
         store.openOtherElements = false
@@ -236,6 +241,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(imported.effectiveBundleIDs, ["com.apple.finder", "com.apple.TextEdit"])
         XCTAssertTrue(imported.effectiveAllApps)
         XCTAssertEqual(imported.actionOverride(for: "com.apple.TextEdit"), .rightClick)
+        XCTAssertEqual(imported.hotkey, Hotkey(keyCode: 37, modifiers: [.control, .shift]))
         XCTAssertFalse(imported.openFiles)
         XCTAssertTrue(imported.openFolders)
         XCTAssertFalse(imported.openOtherElements)
@@ -258,6 +264,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(imported.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertFalse(imported.effectiveAllApps)
         XCTAssertTrue(imported.appActionOverrides.isEmpty)
+        XCTAssertNil(imported.hotkey)
         XCTAssertTrue(imported.openFiles)
         XCTAssertTrue(imported.openFolders)
         XCTAssertTrue(imported.openOtherElements)
