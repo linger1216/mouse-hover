@@ -8,11 +8,12 @@ struct TargetActions: Equatable {
 
     static let `default` = TargetActions(file: .doubleClick, folder: .doubleClick, other: .singleClick)
 
-    func action(for kind: HoverTargetKind) -> TriggerAction {
+    func action(for kind: HoverTargetKind) -> TriggerAction? {
         switch kind {
         case .file: return file
         case .folder: return folder
         case .other: return other
+        case .inactiveWindow: return nil
         }
     }
 
@@ -33,10 +34,11 @@ enum HoverGesture: Equatable {
     case singleClick
     case doubleClick
     case rightClick
+    case activateWindow
 }
 
 enum ActionPlanner {
-    static func action(for target: HoverTarget, actions: TargetActions) -> TriggerAction {
+    static func action(for target: HoverTarget, actions: TargetActions) -> TriggerAction? {
         actions.action(for: target.kind)
     }
 
@@ -49,6 +51,8 @@ enum ActionPlanner {
     }
 
     static func plan(target: HoverTarget, actions: TargetActions) -> HoverGesture {
-        gesture(for: action(for: target, actions: actions))
+        if target.kind == .inactiveWindow { return .activateWindow }
+        guard let action = action(for: target, actions: actions) else { return .singleClick }
+        return gesture(for: action)
     }
 }

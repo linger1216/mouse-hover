@@ -1,3 +1,5 @@
+import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import os
@@ -17,7 +19,60 @@ final class OpenActionService {
             postDoubleClick(at: point)
         case .rightClick:
             postRightClick(at: point)
+        case .activateWindow:
+            activateWindow(at: point)
         }
+    }
+
+    // MARK: - 激活未激活窗口
+
+    /// 将光标下的未激活窗口带到前台（不发送点击）。
+    private func activateWindow(at point: CGPoint) {
+        let systemWide = AXUIElementCreateSystemWide()
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &element) == .success,
+              let start = element
+        else { return }
+
+        let window = windowElement(from: start)
+        var pid: pid_t = 0
+        if let window {
+            AXUIElementGetPid(window, &pid)
+        } else {
+            AXUIElementGetPid(start, &pid)
+        }
+        if let window {
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        }
+        if pid > 0, let app = NSRunningApplication(processIdentifier: pid) {
+            app.activate(options: [.activateAllWindows])
+            if let window {
+                // 激活后再确保目标窗口位于最前
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                }
+            }
+        }
+    }
+
+    private func windowElement(from start: AXUIElement) -> AXUIElement? {
+        var current: AXUIElement? = start
+        for _ in 0..<14 {
+            guard let element = current else { return nil }
+            var role: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success,
+               (role as? String) == kAXWindowRole
+            {
+                return element
+            }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
+                  let parent,
+                  CFGetTypeID(parent) == AXUIElementGetTypeID()
+            else { return nil }
+            current = (parent as! AXUIElement)
+        }
+        return nil
     }
 
     // MARK: - 合成鼠标事件

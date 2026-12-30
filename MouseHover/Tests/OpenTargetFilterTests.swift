@@ -14,6 +14,10 @@ final class OpenTargetFilterTests: XCTestCase {
         HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "other:test")
     }
 
+    private func inactiveWindow() -> HoverTarget {
+        HoverTarget(path: "", isDirectory: false, kind: .inactiveWindow, identifier: "window:test")
+    }
+
     func testFilesAndFoldersIndependentCheckboxes() {
         var options = OpenTargetOptions()
         XCTAssertTrue(OpenTargetFilter.shouldOpen(target: file(), options: options))
@@ -39,6 +43,13 @@ final class OpenTargetFilterTests: XCTestCase {
         XCTAssertTrue(OpenTargetFilter.shouldOpen(target: other(), options: options))
         options.openOtherElements = false
         XCTAssertFalse(OpenTargetFilter.shouldOpen(target: other(), options: options))
+    }
+
+    func testInactiveWindowCheckbox() {
+        var options = OpenTargetOptions()
+        XCTAssertFalse(OpenTargetFilter.shouldOpen(target: inactiveWindow(), options: options))
+        options.activateInactiveWindow = true
+        XCTAssertTrue(OpenTargetFilter.shouldOpen(target: inactiveWindow(), options: options))
     }
 
     func testEmptyExtensionsMatchesAllFiles() {

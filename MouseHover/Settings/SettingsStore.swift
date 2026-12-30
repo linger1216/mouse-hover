@@ -18,6 +18,7 @@ final class SettingsStore {
         static let openFiles = "openFiles"
         static let openFolders = "openFolders"
         static let openOtherElements = "openOtherElements"
+        static let activateInactiveWindow = "activateInactiveWindow"
         static let legacyOpenSidebarItems = "openSidebarItems"
         static let legacyOpenPathBarItems = "openPathBarItems"
         static let legacyOpenNavigationButtons = "openNavigationButtons"
@@ -71,6 +72,14 @@ final class SettingsStore {
             }
             guard !isLoading, autoRepeatIntervalMs != oldValue else { return }
             defaults.set(autoRepeatIntervalMs, forKey: Key.autoRepeatIntervalMs)
+            notifyChange()
+        }
+    }
+
+    var activateInactiveWindow: Bool {
+        didSet {
+            guard !isLoading, activateInactiveWindow != oldValue else { return }
+            defaults.set(activateInactiveWindow, forKey: Key.activateInactiveWindow)
             notifyChange()
         }
     }
@@ -165,6 +174,7 @@ final class SettingsStore {
             openFiles: openFiles,
             openFolders: openFolders,
             openOtherElements: openOtherElements,
+            activateInactiveWindow: activateInactiveWindow,
             fileExtensions: fileExtensions
         )
     }
@@ -232,6 +242,7 @@ final class SettingsStore {
             ].compactMap { defaults.object(forKey: $0) as? Bool }
             openOtherElements = legacyFlags.isEmpty ? true : legacyFlags.contains(true)
         }
+        activateInactiveWindow = defaults.bool(forKey: Key.activateInactiveWindow)
 
         if let stored = defaults.stringArray(forKey: Key.effectiveBundleIDs) {
             effectiveBundleIDs = Self.normalizeBundleIDs(stored)

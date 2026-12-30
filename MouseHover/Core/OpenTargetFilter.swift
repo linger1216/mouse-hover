@@ -5,6 +5,7 @@ struct OpenTargetOptions: Equatable {
     var openFiles: Bool = true
     var openFolders: Bool = true
     var openOtherElements: Bool = true
+    var activateInactiveWindow: Bool = false
     var fileExtensions: [String] = []
 }
 
@@ -40,6 +41,8 @@ enum OpenTargetFilter {
             return options.openFolders
         case .other:
             return options.openOtherElements
+        case .inactiveWindow:
+            return options.activateInactiveWindow
         }
     }
 

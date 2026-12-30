@@ -34,13 +34,12 @@ final class HoverMonitor {
     private struct ResolveCache {
         let point: CGPoint
         let time: TimeInterval
-        let bundleID: String
-        let target: HoverTarget?
+        let resolution: HoverResolution
     }
     private var lastResolve: ResolveCache?
     private var resolveGeneration = 0
     private var resolveInFlight = false
-    private var queuedResolve: (point: CGPoint, time: TimeInterval, generation: Int, bundleID: String)?
+    private var queuedResolve: (point: CGPoint, time: TimeInterval, generation: Int)?
     private var resolveThrottleWork: DispatchWorkItem?
     private var lastAXDispatchTime: TimeInterval = 0
 
@@ -218,10 +217,6 @@ final class HoverMonitor {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
-        guard let bundleID = effectiveFrontmostBundleID() else {
-            apply(machine.handle(.mouseOffTarget(now: now)))
-            return
-        }
         guard !isLeftMouseButtonDown() else {
             apply(machine.handle(.dragBegan(now: now)))
             return
@@ -232,16 +227,15 @@ final class HoverMonitor {
         }
 
         if let cache = lastResolve,
-           cache.bundleID == bundleID,
            hypot(point.x - cache.point.x, point.y - cache.point.y) < Self.axCachePointTolerance,
            now - cache.time < Self.axCacheInterval
         {
-            applyResolved(cache.target, now: now)
+            applyResolved(cache.resolution, now: now)
             return
         }
 
         resolveGeneration += 1
-        queuedResolve = (point, now, resolveGeneration, bundleID)
+        queuedResolve = (point, now, resolveGeneration)
         scheduleResolveIfIdle()
     }
 
@@ -271,23 +265,24 @@ final class HoverMonitor {
 
         axQueue.async { [weak self] in
             guard let self else { return }
-            let target = self.resolver.resolve(at: request.point, frontmostBundleID: request.bundleID)
+            let resolution = self.resolver.resolveHover(at: request.point)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.resolveInFlight = false
                 if request.generation == self.resolveGeneration {
                     let now = Self.uptime()
-                    self.lastResolve = ResolveCache(point: request.point, time: now, bundleID: request.bundleID, target: target)
-                    self.applyResolved(target, now: now)
+                    self.lastResolve = ResolveCache(point: request.point, time: now, resolution: resolution)
+                    self.applyResolved(resolution, now: now)
                 }
                 self.scheduleResolveIfIdle()
             }
         }
     }
 
-    private func applyResolved(_ resolved: HoverTarget?, now: TimeInterval) {
-        Self.logger.debug("applyResolved kind=\(resolved.map { String(describing: $0.kind) } ?? "nil", privacy: .public) id=\(resolved?.identifier ?? "-", privacy: .public) path=\(resolved?.path ?? "", privacy: .public)")
-        guard store.enabled, effectiveFrontmostBundleID() != nil, !isLeftMouseButtonDown() else {
+    private func applyResolved(_ resolution: HoverResolution?, now: TimeInterval) {
+        let resolved = resolution?.target
+        Self.logger.debug("applyResolved kind=\(resolved.map { String(describing: $0.kind) } ?? "nil", privacy: .public) id=\(resolved?.identifier ?? "-", privacy: .public) path=\(resolved?.path ?? "", privacy: .public) bundle=\(resolution?.bundleID ?? "-", privacy: .public) inactive=\(resolution?.isInactiveWindow ?? false, privacy: .public)")
+        guard store.enabled, !isLeftMouseButtonDown() else {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
@@ -296,7 +291,22 @@ final class HoverMonitor {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
-        guard let target = resolved, passesFilter(target) else {
+        guard let resolution,
+              let bundleID = resolution.bundleID,
+              isEffectiveApp(bundleID),
+              let target = resolution.target
+        else {
+            apply(machine.handle(.mouseOffTarget(now: now)))
+            return
+        }
+        // 普通目标必须来自当前前台 App；未激活窗口由窗口激活流程处理。
+        if target.kind != .inactiveWindow,
+           NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundleID
+        {
+            apply(machine.handle(.mouseOffTarget(now: now)))
+            return
+        }
+        guard passesFilter(target) else {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
@@ -337,8 +347,14 @@ final class HoverMonitor {
         case let .fire(target):
             cancelTimer()
             Self.logger.debug("触发目标: kind=\(String(describing: target.kind), privacy: .public) id=\(target.identifier ?? "-", privacy: .public) path=\(target.path, privacy: .public)")
-            guard effectiveFrontmostBundleID() != nil else { return }
             let point = CGEvent(source: nil)?.location ?? .zero
+            if target.kind == .inactiveWindow {
+                opener.perform(plan: .activateWindow, at: point)
+                return
+            }
+            guard let frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                  isEffectiveApp(frontBundleID)
+            else { return }
             let plan = ActionPlanner.plan(target: target, actions: store.targetActions)
             opener.perform(plan: plan, at: point)
             if target.autoRepeat {
@@ -381,7 +397,6 @@ final class HoverMonitor {
     private func performAutoRepeat(generation: Int) {
         guard let target = repeatTarget,
               store.enabled,
-              let bundleID = effectiveFrontmostBundleID(),
               !isLeftMouseButtonDown()
         else {
             cancelRepeat()
@@ -399,13 +414,17 @@ final class HoverMonitor {
         }
         let point = repeatPoint
         axQueue.async { [weak self] in
-            let resolved = self?.resolver.resolve(at: point, frontmostBundleID: bundleID)
+            let resolution = self?.resolver.resolveHover(at: point)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.repeatGeneration == generation else { return }
-                guard let resolved,
+                guard let resolution,
+                      !resolution.isInactiveWindow,
+                      let bundleID = resolution.bundleID,
+                      self.isEffectiveApp(bundleID),
+                      NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID,
+                      let resolved = resolution.target,
                       resolved == target,
                       resolved.autoRepeat,
-                      self.effectiveFrontmostBundleID() == bundleID,
                       self.passesFilter(resolved)
                 else {
                     self.cancelRepeat()
@@ -460,15 +479,11 @@ final class HoverMonitor {
 
     private static let excludedBundleIDs: Set<String> = ["com.apple.loginwindow", "com.mousehover.app"]
 
-    /// 当前前台 App 命中生效范围时返回其 bundleIdentifier。
-    private func effectiveFrontmostBundleID() -> String? {
-        guard let frontmost = NSWorkspace.shared.frontmostApplication,
-              let bundleID = frontmost.bundleIdentifier,
-              bundleID != Bundle.main.bundleIdentifier,
-              !Self.excludedBundleIDs.contains(bundleID),
-              store.effectiveBundleIDs.contains(bundleID)
-        else { return nil }
-        return bundleID
+    /// 目标 App 是否在生效范围内（排除 MouseHover 自身与登录窗口）。
+    private func isEffectiveApp(_ bundleID: String) -> Bool {
+        bundleID != Bundle.main.bundleIdentifier
+            && !Self.excludedBundleIDs.contains(bundleID)
+            && store.effectiveBundleIDs.contains(bundleID)
     }
 
     private func isLeftMouseButtonDown() -> Bool {

@@ -28,6 +28,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(store.openFiles)
         XCTAssertTrue(store.openFolders)
         XCTAssertTrue(store.openOtherElements)
+        XCTAssertFalse(store.activateInactiveWindow)
         XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertEqual(store.fileExtensions, [])
         XCTAssertFalse(store.launchAtLogin)
@@ -48,6 +49,7 @@ final class SettingsStoreTests: XCTestCase {
         store.openFolders = true
         store.openFiles = false
         store.openOtherElements = false
+        store.activateInactiveWindow = true
         store.effectiveBundleIDs = ["com.apple.finder", "com.apple.TextEdit"]
         store.fileExtensions = ["pdf", "docx"]
         store.launchAtLogin = true
@@ -64,6 +66,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.openFolders)
         XCTAssertFalse(reloaded.openFiles)
         XCTAssertFalse(reloaded.openOtherElements)
+        XCTAssertTrue(reloaded.activateInactiveWindow)
         XCTAssertEqual(reloaded.effectiveBundleIDs, ["com.apple.finder", "com.apple.TextEdit"])
         XCTAssertEqual(reloaded.fileExtensions, ["pdf", "docx"])
         XCTAssertTrue(reloaded.launchAtLogin)
@@ -106,6 +109,7 @@ final class SettingsStoreTests: XCTestCase {
         defaults.set("com.apple.finder", forKey: "monitoredApp")
         let store = SettingsStore(defaults: defaults)
         XCTAssertTrue(store.openOtherElements)
+        XCTAssertFalse(store.activateInactiveWindow)
         XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
 
         defaults.removePersistentDomain(forName: suiteName)

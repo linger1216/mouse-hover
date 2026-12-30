@@ -1,7 +1,14 @@
+import AppKit
 import ApplicationServices
 import Foundation
 
-/// 通用目标解析：通过系统级 AX 命中光标下的元素，分类为文件、文件夹或其他界面元素。
+struct HoverResolution {
+    let target: HoverTarget?
+    let bundleID: String?
+    let isInactiveWindow: Bool
+}
+
+/// 通用目标解析：通过系统级 AX 命中光标下的元素，分类为文件、文件夹、其他界面元素或未激活窗口。
 final class SystemTargetResolver {
     private static let maxDepth = 16
     private static let finderBundleID = "com.apple.finder"
@@ -19,15 +26,14 @@ final class SystemTargetResolver {
         "AXButton", "AXLink", "AXRow", "AXCell", "AXTextField", "AXStaticText", "AXImage"
     ]
 
-    func resolve(at point: CGPoint, frontmostBundleID: String?) -> HoverTarget? {
+    func resolveHover(at point: CGPoint) -> HoverResolution {
         let systemWide = AXUIElementCreateSystemWide()
         var element: AXUIElement?
         let status = AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &element)
-        guard status == .success, let start = element else { return nil }
-        return resolve(startingAt: start, point: point, frontmostBundleID: frontmostBundleID)
-    }
+        guard status == .success, let start = element else {
+            return HoverResolution(target: nil, bundleID: nil, isInactiveWindow: false)
+        }
 
-    private func resolve(startingAt start: AXUIElement, point: CGPoint, frontmostBundleID: String?) -> HoverTarget? {
         var chain: [AXUIElement] = []
         var current: AXUIElement? = start
         while let element = current, chain.count < Self.maxDepth {
@@ -37,9 +43,46 @@ final class SystemTargetResolver {
             current = parent(of: element)
         }
 
-        let windowFrame = chain.last.flatMap { frameAttribute($0) }
-        let isFinder = frontmostBundleID == Self.finderBundleID
+        let window = chain.first(where: { stringAttribute($0, kAXRoleAttribute) == kAXWindowRole })
+        var pid: pid_t = 0
+        if let window {
+            AXUIElementGetPid(window, &pid)
+        }
+        if pid == 0 {
+            AXUIElementGetPid(start, &pid)
+        }
+        let bundleID = pid > 0
+            ? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            : nil
 
+        // 未激活窗口：光标所在窗口不属于当前前台 App，或同一 App 的非主窗口。
+        if !isWindowActive(window: window, pid: pid) {
+            guard let window else {
+                return HoverResolution(target: nil, bundleID: bundleID, isInactiveWindow: true)
+            }
+            let identity = windowIdentity(window: window, bundleID: bundleID)
+            let target = HoverTarget(
+                path: "",
+                isDirectory: false,
+                kind: .inactiveWindow,
+                identifier: identity
+            )
+            return HoverResolution(target: target, bundleID: bundleID, isInactiveWindow: true)
+        }
+
+        let windowFrame = window.flatMap(frameAttribute) ?? chain.last.flatMap(frameAttribute)
+        let isFinder = bundleID == Self.finderBundleID
+        let target = classify(chain: chain, point: point, isFinder: isFinder, windowFrame: windowFrame)
+        return HoverResolution(target: target, bundleID: bundleID, isInactiveWindow: false)
+    }
+
+    /// 兼容入口：忽略窗口激活状态，按前台 App 上下文返回目标。
+    func resolve(at point: CGPoint, frontmostBundleID: String? = nil) -> HoverTarget? {
+        let resolution = resolveHover(at: point)
+        return resolution.isInactiveWindow ? nil : resolution.target
+    }
+
+    private func classify(chain: [AXUIElement], point: CGPoint, isFinder: Bool, windowFrame: CGRect?) -> HoverTarget? {
         // Finder 工具栏/路径栏/边栏统一归为“其他界面元素”，由动作层执行单击/右键。
         if isFinder, isFinderChrome(chain) {
             return resolveFinderChromeTarget(chain: chain, point: point)
@@ -52,7 +95,44 @@ final class SystemTargetResolver {
         return makeOtherTarget(chain: chain, point: point)
     }
 
-    // MARK: - Finder 界面控件（边栏 / 路径栏 / 工具栏）
+    private func isWindowActive(window: AXUIElement?, pid: pid_t) -> Bool {
+        guard pid > 0, let front = NSWorkspace.shared.frontmostApplication else { return false }
+        guard front.processIdentifier == pid else { return false }
+        guard let window else { return true }
+        if let focused = focusedWindow(pid: pid) {
+            return CFEqual(window, focused)
+        }
+        let main = boolAttribute(window, kAXMainAttribute)
+        let focusedAttr = boolAttribute(window, kAXFocusedAttribute)
+        if main == nil && focusedAttr == nil { return true }
+        return (main ?? false) || (focusedAttr ?? false)
+    }
+
+    private func focusedWindow(pid: pid_t) -> AXUIElement? {
+        let appElement = AXUIElementCreateApplication(pid)
+        if let focused = elementAttribute(appElement, kAXFocusedWindowAttribute) {
+            return focused
+        }
+        return elementAttribute(appElement, kAXMainWindowAttribute)
+    }
+
+    private func elementAttribute(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+              let value,
+              CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    private func windowIdentity(window: AXUIElement, bundleID: String?) -> String {
+        let title = stringAttribute(window, kAXTitleAttribute) ?? ""
+        let rect = frameAttribute(window)
+        let suffix = rect.map { "\(Int($0.midX)),\(Int($0.midY))" } ?? "?"
+        return "window:\(bundleID ?? "?"):\(title):\(suffix)"
+    }
+
+    // MARK: - Finder 界面控件（边栏 / 路径栏 / 工具栏）    // MARK: - Finder 界面控件（边栏 / 路径栏 / 工具栏）
 
     private func isFinderChrome(_ chain: [AXUIElement]) -> Bool {
         for element in chain {
@@ -281,6 +361,13 @@ final class SystemTargetResolver {
     }
 
     // MARK: - AX 属性读取
+
+    private func boolAttribute(_ element: AXUIElement, _ name: String) -> Bool? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+              let value else { return nil }
+        return value as? Bool
+    }
 
     private func stringAttribute(_ element: AXUIElement, _ name: String) -> String? {
         var value: CFTypeRef?

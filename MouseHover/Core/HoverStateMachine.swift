@@ -5,6 +5,8 @@ enum HoverTargetKind: Equatable, Hashable {
     case folder
     /// 非文件/文件夹的界面元素：按钮、链接、边栏、路径栏、工具栏、文本行等。
     case other
+    /// 未激活窗口（仅用于“悬停激活未激活窗口”）。
+    case inactiveWindow
 }
 
 struct HoverTarget: Equatable, Hashable {

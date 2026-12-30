@@ -38,6 +38,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
     private var openFilesCheckbox: NSButton!
     private var openFoldersCheckbox: NSButton!
     private var openOtherCheckbox: NSButton!
+    private var activateWindowCheckbox: NSButton!
     private var extensionsField: NSTextField!
 
     private var launchCheckbox: NSButton!
@@ -247,6 +248,20 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
             row([openOtherCheckbox, otherActionPopup]),
             targetHint,
             extensionHint
+        ])
+
+        // 窗口激活
+        activateWindowCheckbox = checkbox(
+            lang.text("悬停激活未激活窗口", "Activate inactive window on hover"),
+            action: #selector(activateWindowChanged)
+        )
+        let activateHint = captionLabel(lang.text(
+            "开启后，鼠标悬停在生效 App 的未激活窗口上达到悬停时间，会将该窗口激活到前台（不执行单击/双击）；仍遵守触发键、滑动暂停与悬停延迟。",
+            "When enabled, resting on an inactive window of an effective app for the hover delay brings it to the front (no click is sent); trigger key, slide pause, and hover delay still apply."
+        ))
+        addSection(to: stack, title: lang.text("窗口激活", "Window Activation"), views: [
+            activateWindowCheckbox,
+            activateHint
         ])
 
         // 开机启动
@@ -459,6 +474,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         openFilesCheckbox.state = store.openFiles ? .on : .off
         openFoldersCheckbox.state = store.openFolders ? .on : .off
         openOtherCheckbox.state = store.openOtherElements ? .on : .off
+        activateWindowCheckbox.state = store.activateInactiveWindow ? .on : .off
         extensionsField.isEnabled = store.openFiles
         fileActionPopup.isEnabled = store.openFiles
         folderActionPopup.isEnabled = store.openFolders
@@ -637,6 +653,11 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate {
         updated.remove(at: sender.tag)
         store.effectiveBundleIDs = updated
         refreshEffectiveAppsUI()
+    }
+
+    @objc private func activateWindowChanged() {
+        store.activateInactiveWindow = activateWindowCheckbox.state == .on
+        refreshTargetUI()
     }
 
     @objc private func targetOptionChanged() {
