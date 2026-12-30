@@ -233,6 +233,8 @@ Package.swift
 swift test   # 需要完整 Xcode 工具链提供 XCTest
 ```
 
+GitHub Actions：`.github/workflows/tests.yml` 在 push 到 `main`、PR 和手动触发时，在 `macos-15` runner 上执行 `swift test` 与 `swift build -c release`。
+
 本机只有 Command Line Tools、没有 XCTest 框架，因此使用临时 XCTest 兼容 runner 直接编译同一批测试源文件执行，结果为 `合计: 47/47 通过, 0 个断言失败`。
 
 ### 构建与运行
