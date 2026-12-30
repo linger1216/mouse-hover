@@ -63,6 +63,25 @@ gh release create 0.1.1 build/MouseHover-0.1.1.dmg --title 0.1.1 --notes "MouseH
 
 - 也可以创建并推送版本 tag（如 `0.1.1`），`.github/workflows/release.yml` 会构建并创建 GitHub Release 上传 DMG。注意：CI runner 生成的本地证书与之前版本不同，自动更新替换后辅助功能权限可能需要重新授予；正式分发请统一使用稳定签名身份（Developer ID 或共享证书）。
 
+## Homebrew 安装
+
+仓库内已提供 `Casks/mousehover.rb`。发布首个 GitHub Release（tag 为纯版本号，如 `0.1.0`）后即可安装：
+
+```bash
+# 直接使用当前仓库作为 tap
+brew tap linger1216/mouse-hover https://github.com/linger1216/mouse-hover
+brew install --cask mousehover
+```
+
+- 每次发布新版本后，执行 `./scripts/update_cask.sh` 同步 Cask 的 `version` 与 `sha256`（需先生成对应 DMG）。
+- 想要短命令（如 `brew tap linger1216/tap && brew install --cask mousehover`），新建 GitHub 仓库 `homebrew-tap`（或 `homebrew-mouse-hover`），把 `Casks/mousehover.rb` 放进去；版本发布后更新版本号和 sha256 即可。
+- 想加入官方 `Homebrew/homebrew-cask`：Fork 官方仓库，添加 `Casks/m/mousehover.rb`（内容同本仓库），运行 `brew audit --cask --new mousehover` 与 `brew style` 后提交 PR；官方要求项目具备一定知名度（stars/forks/下载量）且 Release 资产 URL 固定可用。
+- Homebrew 不能替代 Apple 公证：未公证的版本首次运行仍可能被 Gatekeeper 拦截，可加 `--no-quarantine`：
+  ```bash
+  brew install --cask --no-quarantine mousehover
+  ```
+  仍需在系统设置中手动授予辅助功能权限；若使用固定签名证书构建版本，自动更新后权限可保留。
+
 ## 权限
 
 只需要 **辅助功能（Accessibility）** 权限，不需要自动化（Apple Events）权限：

@@ -63,6 +63,25 @@ gh release create 0.1.1 build/MouseHover-0.1.1.dmg --title 0.1.1 --notes "MouseH
 
 - Alternatively push a version tag (e.g. `0.1.1`); `.github/workflows/release.yml` builds and creates a GitHub Release with the DMG asset. Note: the local certificate generated on a CI runner differs from previous builds, so Accessibility permission may need to be re-granted after an auto-update; use a stable signing identity for public releases.
 
+## Homebrew
+
+A ready-to-use cask is provided at `Casks/mousehover.rb`. Publish the first GitHub Release (tag is the plain version, e.g. `0.1.0`) first:
+
+```bash
+# Use this repository directly as a tap
+brew tap linger1216/mouse-hover https://github.com/linger1216/mouse-hover
+brew install --cask mousehover
+```
+
+- After packaging a new version, run `./scripts/update_cask.sh` to sync the cask `version` and `sha256`.
+- For a shorter tap command (`brew tap linger1216/tap && brew install --cask mousehover`), create a GitHub repository named `homebrew-tap` (or `homebrew-mouse-hover`) and place `Casks/mousehover.rb` there.
+- To submit to official `Homebrew/homebrew-cask`, fork it, add `Casks/m/mousehover.rb`, run `brew audit --cask --new mousehover` and `brew style`, then open a PR. Official inclusion requires project notability (stars/forks/downloads) and a stable release asset URL.
+- Homebrew does not replace Apple notarization: unsigned/unnotarized builds may still need `--no-quarantine` on first launch:
+  ```bash
+  brew install --cask --no-quarantine mousehover
+  ```
+  Accessibility permission is still granted manually in System Settings; a stable signing identity keeps it across auto-updates.
+
 ## Permissions
 
 Only **Accessibility** is required; Automation (Apple Events) is not used:
