@@ -62,4 +62,11 @@ final class TriggerKeyMatcherTests: XCTestCase {
         XCTAssertEqual(ModifierSet([.option, .command]).displayLabel, "⌥⌘ Option+Command")
         XCTAssertEqual(ModifierSet([.control, .shift]).displayLabel, "⌃⇧ Control+Shift")
     }
+
+    func testStrictMatchingRejectsExtraModifiers() {
+        XCTAssertTrue(TriggerKeyMatcher.isSatisfied(required: [.option], flags: [.maskAlternate], strict: true))
+        XCTAssertFalse(TriggerKeyMatcher.isSatisfied(required: [.option], flags: [.maskAlternate, .maskCommand], strict: true))
+        XCTAssertTrue(TriggerKeyMatcher.isSatisfied(required: [], flags: [.maskCommand], strict: true))
+        XCTAssertFalse(TriggerKeyMatcher.isSatisfied(required: [.option, .command], flags: [.maskAlternate], strict: true))
+    }
 }

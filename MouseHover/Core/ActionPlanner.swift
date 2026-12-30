@@ -56,3 +56,7 @@ enum ActionPlanner {
         return gesture(for: action)
     }
 }
+
+protocol HoverActionPerforming {
+    func perform(plan: HoverGesture, at point: CGPoint)
+}

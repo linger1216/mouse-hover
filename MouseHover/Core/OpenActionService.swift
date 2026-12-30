@@ -5,7 +5,7 @@ import Foundation
 import os
 
 /// 在光标处发送合成单击、双击或右键鼠标事件。
-final class OpenActionService {
+final class OpenActionService: HoverActionPerforming {
     /// 标记本应用合成的鼠标事件，事件监听器据此忽略，避免自我触发。
     static let syntheticEventMagic: Int64 = 0x4D48_5243
 

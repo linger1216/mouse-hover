@@ -7,18 +7,19 @@ Native macOS menu bar utility: hover over files, folders, or any other UI elemen
 ## Features
 
 - Menu bar only (`LSUIElement`), no Dock icon.
-- Trigger key: any combination of `Option` / `Command` / `Control` / `Shift`, or explicit “No trigger key”.
+- Trigger key: any combination of `Option` / `Command` / `Control` / `Shift`, or explicit “No trigger key”; optional “Strict matching” (no extra modifiers).
 - Hover delay: presets `200 / 300 / 500 / 800 ms`, custom `100–2000 ms`; no evaluation while the mouse is moving, starts after ~100 ms of stillness.
 - Open-target checkboxes with an action per target (single-click / double-click / right-click):
   - Files (extension filter, default `Double-click`)
   - Folders (default `Double-click`)
   - Other UI elements: buttons, links, sidebar, path bar, toolbar, text rows, etc. (default `Single-click`)
-- Effective apps: multi-select (Finder by default); empty list disables triggers; MouseHover itself and its settings window never trigger.
+- Effective apps: multi-select (Finder by default) with searchable installed-app picker, file picker, running apps, `.app` drag-and-drop, an “All apps” wildcard, and per-app action overrides (global / disabled / single / double / right-click); empty list disables triggers; MouseHover itself and its settings window never trigger.
 - Works anywhere, not limited to Finder’s content area.
-- **Activate inactive window on hover** (off by default): resting on an inactive window of an effective app brings it to front without sending a click.
+- **Activate inactive window on hover** (off by default): resting on an inactive window brings it to front without clicking; options for “any app (ignore Effective Apps)” and “continue with target action after activation”; a 0.5 s post-activation grace period prevents accidental clicks.
 - Finder Back/Forward buttons auto-repeat while hovered and stationary (default `1000 ms`, range `200–5000 ms`).
 - Cooldown only throttles re-entering the same target; different targets trigger immediately.
-- Launch at login (`SMAppService.mainApp`), Chinese/English settings, Accessibility permission guidance.
+- Menu bar quick controls: status summary, pause 5/30 minutes, resume, activation toggle, hover-delay presets, permission/event-tap status and distinct icon states.
+- JSON config export/import, reset to defaults; launch at login (`SMAppService.mainApp`), Chinese/English settings, Accessibility permission guidance.
 - `CGEventTap` (`listenOnly`) never blocks system events; AX queries run off the main thread with debounce/cache.
 
 ## Build
@@ -31,7 +32,7 @@ Requires macOS 13+, Swift 5.9+, Xcode 15+.
 ./scripts/make_icon.sh           # regenerate Resources/MouseHover.icns
 ```
 
-- Xcode: open `Package.swift` at the repo root and run the `MouseHover` scheme.
+- Xcode: open `Package.swift` at the repo root and run the `MouseHover` scheme. Builds a Universal Binary (arm64 + x86_64) by default, writes the version into `Info.plist`, and uses the app icon as the DMG volume icon.
 - The build script creates a local signing certificate `MouseHover Local Signing` in the login keychain so rebuilds keep the same code requirement and Accessibility permission survives. Override with `MOUSEHOVER_SIGN_IDENTITY`.
 - Public distribution requires an Apple Developer Program **Developer ID Application** certificate and notarization:
 
@@ -71,14 +72,19 @@ Stored in `UserDefaults` (`com.mousehover.app`), applied immediately.
 | --- | --- | --- |
 | `enabled` | `true` | Master switch |
 | `triggerModifiers` | `Option` | Modifier combination; empty = no trigger key |
+| `strictTriggerModifiers` | `false` | Strict matching (no extra modifiers) |
 | `hoverDelayMs` | `300` | Hover delay (100–2000 ms) |
 | `autoRepeatIntervalMs` | `1000` | Back/Forward auto-repeat interval (200–5000 ms) |
 | `effectiveBundleIDs` | `["com.apple.finder"]` | Effective app bundle identifiers |
+| `effectiveAllApps` | `false` | All apps effective (MouseHover and loginwindow still excluded) |
+| `appActionOverrides` | `{}` | Per-app action override: `disabled` / `singleClick` / `doubleClick` / `rightClick` |
 | `openFiles` / `fileAction` | `true` / `doubleClick` | File target and action (`singleClick` / `doubleClick` / `rightClick`) |
 | `openFolders` / `folderAction` | `true` / `doubleClick` | Folder target and action |
 | `openOtherElements` / `otherAction` | `true` / `singleClick` | Other UI element target and action |
 | `fileExtensions` | `[]` | File extension filter; comma/space separated, case/dot insensitive, empty = all |
 | `activateInactiveWindow` | `false` | Activate inactive windows on hover |
+| `activateAnyAppWindow` | `false` | Activate inactive windows of any app (ignore Effective Apps) |
+| `continueActionAfterActivation` | `false` | Continue with the target action after activation |
 | `launchAtLogin` | `false` | Launch at login |
 | `language` | `zh-Hans` | `zh-Hans` / `en` |
 
@@ -94,14 +100,17 @@ Legacy keys (`openTarget`, `monitoredApp`, `triggerAction`, `openSidebarItems`, 
 
 ## Tests
 
-- **49** unit tests (state machine, trigger matching, target filter, action planning, settings persistence/migration):
+- **59** unit tests (state machine, strict trigger matching, target filter, action planning, settings persistence/migration/import-export, HoverMonitor timing/pause/activation/auto-repeat/per-app overrides):
 
 ```bash
 swift test   # requires a full Xcode toolchain providing XCTest
 ```
 
-- GitHub Actions: `.github/workflows/tests.yml` runs `swift test` and `swift build -c release` on push to `main`, PRs, and manual dispatch.
+- GitHub Actions:
+  - `.github/workflows/tests.yml`: runs `swift test` and a release build on push to `main`, PRs, and manual dispatch.
+  - `.github/workflows/release.yml`: builds and uploads a DMG artifact on `v*` tags or manual dispatch (local certificate, not notarized).
 - Verified locally against real Finder with a test process: whole-row file/folder detection, window activation, path bar/sidebar/Back button single-click, rapid drill-down, Back button auto-repeat, slide pause, synthetic single/double-click.
+- Settings smoke: three tabs, per-app override, All Apps, strict matching, window activation sub-options, app picker, and English switch.
 - Not verified: `SMAppService` registration, multi-display/Stage Manager, full `xcodebuild` build.
 
 ## License

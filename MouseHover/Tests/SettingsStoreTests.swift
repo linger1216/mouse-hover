@@ -29,7 +29,12 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(store.openFolders)
         XCTAssertTrue(store.openOtherElements)
         XCTAssertFalse(store.activateInactiveWindow)
+        XCTAssertFalse(store.activateAnyAppWindow)
+        XCTAssertFalse(store.continueActionAfterActivation)
+        XCTAssertFalse(store.strictTriggerModifiers)
+        XCTAssertFalse(store.effectiveAllApps)
         XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
+        XCTAssertTrue(store.appActionOverrides.isEmpty)
         XCTAssertEqual(store.fileExtensions, [])
         XCTAssertFalse(store.launchAtLogin)
         XCTAssertEqual(store.fileAction, .doubleClick)
@@ -50,7 +55,12 @@ final class SettingsStoreTests: XCTestCase {
         store.openFiles = false
         store.openOtherElements = false
         store.activateInactiveWindow = true
+        store.activateAnyAppWindow = true
+        store.continueActionAfterActivation = true
+        store.strictTriggerModifiers = true
+        store.effectiveAllApps = true
         store.effectiveBundleIDs = ["com.apple.finder", "com.apple.TextEdit"]
+        store.setActionOverride(.singleClick, for: "com.apple.TextEdit")
         store.fileExtensions = ["pdf", "docx"]
         store.launchAtLogin = true
         store.fileAction = .singleClick
@@ -67,7 +77,13 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(reloaded.openFiles)
         XCTAssertFalse(reloaded.openOtherElements)
         XCTAssertTrue(reloaded.activateInactiveWindow)
+        XCTAssertTrue(reloaded.activateAnyAppWindow)
+        XCTAssertTrue(reloaded.continueActionAfterActivation)
+        XCTAssertTrue(reloaded.strictTriggerModifiers)
+        XCTAssertTrue(reloaded.effectiveAllApps)
         XCTAssertEqual(reloaded.effectiveBundleIDs, ["com.apple.finder", "com.apple.TextEdit"])
+        XCTAssertEqual(reloaded.actionOverride(for: "com.apple.TextEdit"), .singleClick)
+        XCTAssertEqual(reloaded.actionOverride(for: "com.apple.finder"), .inherit)
         XCTAssertEqual(reloaded.fileExtensions, ["pdf", "docx"])
         XCTAssertTrue(reloaded.launchAtLogin)
         XCTAssertEqual(reloaded.fileAction, .singleClick)
@@ -110,7 +126,12 @@ final class SettingsStoreTests: XCTestCase {
         let store = SettingsStore(defaults: defaults)
         XCTAssertTrue(store.openOtherElements)
         XCTAssertFalse(store.activateInactiveWindow)
+        XCTAssertFalse(store.activateAnyAppWindow)
+        XCTAssertFalse(store.continueActionAfterActivation)
+        XCTAssertFalse(store.strictTriggerModifiers)
+        XCTAssertFalse(store.effectiveAllApps)
         XCTAssertEqual(store.effectiveBundleIDs, ["com.apple.finder"])
+        XCTAssertTrue(store.appActionOverrides.isEmpty)
 
         defaults.removePersistentDomain(forName: suiteName)
         defaults.set(false, forKey: "openSidebarItems")
@@ -162,6 +183,98 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.fileAction, .singleClick)
         XCTAssertEqual(store.folderAction, .rightClick)
         XCTAssertEqual(store.otherAction, .rightClick)
+    }
+
+    func testIsAppEffective() {
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertTrue(store.isAppEffective("com.apple.finder"))
+        XCTAssertFalse(store.isAppEffective("com.apple.TextEdit"))
+        XCTAssertFalse(store.isAppEffective(""))
+        XCTAssertFalse(store.isAppEffective("com.mousehover.app"))
+        XCTAssertFalse(store.isAppEffective("com.apple.loginwindow"))
+
+        store.effectiveAllApps = true
+        XCTAssertTrue(store.isAppEffective("com.apple.TextEdit"))
+        XCTAssertFalse(store.isAppEffective("com.mousehover.app"))
+        XCTAssertFalse(store.isAppEffective("com.apple.loginwindow"))
+    }
+
+    func testExportImportAndReset() throws {
+        let store = SettingsStore(defaults: defaults)
+        store.enabled = false
+        store.triggerModifiers = [.command, .shift]
+        store.strictTriggerModifiers = true
+        store.hoverDelayMs = 650
+        store.autoRepeatIntervalMs = 1300
+        store.effectiveBundleIDs = ["com.apple.finder", "com.apple.TextEdit"]
+        store.effectiveAllApps = true
+        store.setActionOverride(.rightClick, for: "com.apple.TextEdit")
+        store.openFiles = false
+        store.openFolders = true
+        store.openOtherElements = false
+        store.fileAction = .rightClick
+        store.folderAction = .singleClick
+        store.otherAction = .doubleClick
+        store.fileExtensions = ["pdf", "docx"]
+        store.activateInactiveWindow = true
+        store.activateAnyAppWindow = true
+        store.continueActionAfterActivation = true
+        store.launchAtLogin = true
+        store.language = .english
+
+        let data = try store.exportConfiguration()
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertTrue(json?["fileAction"] != nil)
+
+        let imported = SettingsStore(defaults: UserDefaults(suiteName: "MouseHoverImport.\(UUID().uuidString)")!)
+        try imported.importConfiguration(from: data)
+        XCTAssertFalse(imported.enabled)
+        XCTAssertEqual(imported.triggerModifiers, [.command, .shift])
+        XCTAssertTrue(imported.strictTriggerModifiers)
+        XCTAssertEqual(imported.hoverDelayMs, 650)
+        XCTAssertEqual(imported.autoRepeatIntervalMs, 1300)
+        XCTAssertEqual(imported.effectiveBundleIDs, ["com.apple.finder", "com.apple.TextEdit"])
+        XCTAssertTrue(imported.effectiveAllApps)
+        XCTAssertEqual(imported.actionOverride(for: "com.apple.TextEdit"), .rightClick)
+        XCTAssertFalse(imported.openFiles)
+        XCTAssertTrue(imported.openFolders)
+        XCTAssertFalse(imported.openOtherElements)
+        XCTAssertEqual(imported.fileAction, .rightClick)
+        XCTAssertEqual(imported.folderAction, .singleClick)
+        XCTAssertEqual(imported.otherAction, .doubleClick)
+        XCTAssertEqual(imported.fileExtensions, ["pdf", "docx"])
+        XCTAssertTrue(imported.activateInactiveWindow)
+        XCTAssertTrue(imported.activateAnyAppWindow)
+        XCTAssertTrue(imported.continueActionAfterActivation)
+        XCTAssertTrue(imported.launchAtLogin)
+        XCTAssertEqual(imported.language, .english)
+
+        imported.resetToDefaults()
+        XCTAssertTrue(imported.enabled)
+        XCTAssertEqual(imported.triggerModifiers, [.option])
+        XCTAssertFalse(imported.strictTriggerModifiers)
+        XCTAssertEqual(imported.hoverDelayMs, 300)
+        XCTAssertEqual(imported.autoRepeatIntervalMs, 1000)
+        XCTAssertEqual(imported.effectiveBundleIDs, ["com.apple.finder"])
+        XCTAssertFalse(imported.effectiveAllApps)
+        XCTAssertTrue(imported.appActionOverrides.isEmpty)
+        XCTAssertTrue(imported.openFiles)
+        XCTAssertTrue(imported.openFolders)
+        XCTAssertTrue(imported.openOtherElements)
+        XCTAssertEqual(imported.fileAction, .doubleClick)
+        XCTAssertEqual(imported.folderAction, .doubleClick)
+        XCTAssertEqual(imported.otherAction, .singleClick)
+        XCTAssertEqual(imported.fileExtensions, [])
+        XCTAssertFalse(imported.activateInactiveWindow)
+        XCTAssertEqual(imported.language, .chinese)
+
+        var threw = false
+        do {
+            try imported.importConfiguration(from: Data("not json".utf8))
+        } catch {
+            threw = true
+        }
+        XCTAssertTrue(threw)
     }
 
     func testEmptyTriggerModifiersPersisted() {

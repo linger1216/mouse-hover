@@ -38,15 +38,15 @@ struct ModifierSet: OptionSet, Hashable {
 
 enum TriggerKeyMatcher {
     /// 配置的修饰键全部处于按下状态即匹配；空集合表示不需要按键。
-    static func isSatisfied(required: ModifierSet, flags: CGEventFlags) -> Bool {
+    /// strict 为 true 时不允许多余修饰键（精确匹配）。
+    static func isSatisfied(required: ModifierSet, flags: CGEventFlags, strict: Bool = false) -> Bool {
         if required.isEmpty { return true }
-        let current = ModifierSet(flags: flags)
-        return required.isSubset(of: current)
+        return isSatisfied(required: required, modifierSet: ModifierSet(flags: flags), strict: strict)
     }
 
     /// 任意一个已配置修饰键松开即不匹配。
-    static func isSatisfied(required: ModifierSet, modifierSet: ModifierSet) -> Bool {
+    static func isSatisfied(required: ModifierSet, modifierSet: ModifierSet, strict: Bool = false) -> Bool {
         if required.isEmpty { return true }
-        return required.isSubset(of: modifierSet)
+        return strict ? modifierSet == required : required.isSubset(of: modifierSet)
     }
 }

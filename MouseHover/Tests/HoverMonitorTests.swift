@@ -1,0 +1,221 @@
+import CoreGraphics
+import XCTest
+@testable import MouseHover
+
+final class HoverMonitorTests: XCTestCase {
+    private final class FakeResolver: HoverTargetResolving {
+        private let lock = NSLock()
+        private var handler: (CGPoint) -> HoverResolution
+
+        init(_ handler: @escaping (CGPoint) -> HoverResolution = { _ in HoverResolution(target: nil, bundleID: nil, isInactiveWindow: false) }) {
+            self.handler = handler
+        }
+
+        func set(_ handler: @escaping (CGPoint) -> HoverResolution) {
+            lock.lock()
+            self.handler = handler
+            lock.unlock()
+        }
+
+        func resolveHover(at point: CGPoint) -> HoverResolution {
+            lock.lock()
+            let handler = self.handler
+            lock.unlock()
+            return handler(point)
+        }
+    }
+
+    private final class FakeOpener: HoverActionPerforming {
+        private let lock = NSLock()
+        private var plans: [HoverGesture] = []
+
+        func perform(plan: HoverGesture, at point: CGPoint) {
+            lock.lock()
+            plans.append(plan)
+            lock.unlock()
+        }
+
+        var performed: [HoverGesture] {
+            lock.lock()
+            defer { lock.unlock() }
+            return plans
+        }
+
+        func count(_ plan: HoverGesture) -> Int {
+            performed.filter { $0 == plan }.count
+        }
+    }
+
+    private var suiteName: String!
+    private var defaults: UserDefaults!
+    private var store: SettingsStore!
+    private var resolver: FakeResolver!
+    private var opener: FakeOpener!
+    private var lastPoint = CGPoint(x: 10, y: 10)
+    private var frontmostBundleID = "com.test.app"
+    private var monitor: HoverMonitor!
+
+    override func setUp() {
+        super.setUp()
+        suiteName = "HoverMonitorTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)
+        defaults.removePersistentDomain(forName: suiteName)
+        store = SettingsStore(defaults: defaults)
+        store.triggerModifiers = []
+        store.hoverDelayMs = 100
+        store.effectiveBundleIDs = ["com.test.app"]
+        resolver = FakeResolver()
+        opener = FakeOpener()
+        lastPoint = CGPoint(x: 10, y: 10)
+        frontmostBundleID = "com.test.app"
+        monitor = HoverMonitor(
+            store: store,
+            resolver: resolver,
+            opener: opener,
+            frontmostBundleIDProvider: { [weak self] in self?.frontmostBundleID },
+            flagsProvider: { [] },
+            leftMouseDownProvider: { false },
+            mouseLocationProvider: { [weak self] in self?.lastPoint ?? .zero }
+        )
+    }
+
+    override func tearDown() {
+        monitor?.stop()
+        defaults.removePersistentDomain(forName: suiteName)
+        monitor = nil
+        opener = nil
+        resolver = nil
+        store = nil
+        defaults = nil
+        suiteName = nil
+        super.tearDown()
+    }
+
+    private func fileResolution(bundleID: String = "com.test.app") -> HoverResolution {
+        HoverResolution(
+            target: HoverTarget(path: "/tmp", isDirectory: false),
+            bundleID: bundleID,
+            isInactiveWindow: false
+        )
+    }
+
+    private func postMove(to point: CGPoint) {
+        lastPoint = point
+        guard let event = CGEvent(
+            mouseEventSource: nil,
+            mouseType: .mouseMoved,
+            mouseCursorPosition: point,
+            mouseButton: .left
+        ) else { return }
+        monitor.handleEvent(type: .mouseMoved, event: event)
+    }
+
+    private func spin(_ interval: TimeInterval) {
+        RunLoop.main.run(until: Date().addingTimeInterval(interval))
+    }
+
+    func testFiresGestureAfterHoverDelay() {
+        resolver.set { [unowned self] _ in self.fileResolution() }
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(0.6)
+        XCTAssertEqual(opener.performed, [.doubleClick])
+    }
+
+    func testEffectiveScopeAndAllApps() {
+        store.effectiveBundleIDs = ["com.apple.finder"]
+        resolver.set { [unowned self] _ in self.fileResolution(bundleID: "com.test.app") }
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(0.45)
+        XCTAssertEqual(opener.performed, [])
+
+        store.effectiveAllApps = true
+        postMove(to: CGPoint(x: 31, y: 10))
+        spin(0.6)
+        XCTAssertEqual(opener.performed, [.doubleClick])
+    }
+
+    func testPauseSuppressesAndResumeRestores() {
+        resolver.set { [unowned self] _ in self.fileResolution() }
+        monitor.pause(for: 5)
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(0.45)
+        XCTAssertEqual(opener.performed, [])
+
+        monitor.resume()
+        postMove(to: CGPoint(x: 30, y: 10))
+        spin(0.6)
+        XCTAssertEqual(opener.performed, [.doubleClick])
+    }
+
+    func testSlideCancelsPendingTarget() {
+        resolver.set { point in
+            if point.x == 10 {
+                return HoverResolution(
+                    target: HoverTarget(path: "/tmp", isDirectory: false),
+                    bundleID: "com.test.app",
+                    isInactiveWindow: false
+                )
+            }
+            return HoverResolution(target: nil, bundleID: "com.test.app", isInactiveWindow: false)
+        }
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(0.05)
+        postMove(to: CGPoint(x: 40, y: 10))
+        spin(0.45)
+        XCTAssertEqual(opener.performed, [])
+
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(0.6)
+        XCTAssertEqual(opener.performed, [.doubleClick])
+    }
+
+    func testInactiveWindowActivatesAndOptionalContinuation() {
+        store.activateInactiveWindow = true
+        store.effectiveBundleIDs = ["com.other.app"]
+        store.continueActionAfterActivation = true
+        frontmostBundleID = "com.other.app"
+
+        let inactive = HoverResolution(
+            target: HoverTarget(path: "", isDirectory: false, kind: .inactiveWindow, identifier: "window:test"),
+            bundleID: "com.other.app",
+            isInactiveWindow: true
+        )
+        let active = HoverResolution(
+            target: HoverTarget(path: "/tmp", isDirectory: false),
+            bundleID: "com.other.app",
+            isInactiveWindow: false
+        )
+        var calls = 0
+        resolver.set { _ in
+            calls += 1
+            return calls == 1 ? inactive : active
+        }
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(0.9)
+        XCTAssertEqual(opener.performed, [.activateWindow, .doubleClick])
+    }
+
+    func testPerAppOverrideActionAndDisabled() {
+        resolver.set { [unowned self] _ in self.fileResolution() }
+        store.setActionOverride(.singleClick, for: "com.test.app")
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(0.6)
+        XCTAssertEqual(opener.performed, [.singleClick])
+
+        store.setActionOverride(.disabled, for: "com.test.app")
+        postMove(to: CGPoint(x: 30, y: 10))
+        spin(0.5)
+        XCTAssertEqual(opener.performed, [.singleClick])
+    }
+
+    func testAutoRepeatFiresMultipleTimesWhileStationary() {
+        store.autoRepeatIntervalMs = 200
+        let target = HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "toolbar:返回", autoRepeat: true)
+        resolver.set { _ in
+            HoverResolution(target: target, bundleID: "com.test.app", isInactiveWindow: false)
+        }
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(1.0)
+        XCTAssertTrue(opener.count(.singleClick) >= 2)
+    }
+}

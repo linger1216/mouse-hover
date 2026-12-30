@@ -7,18 +7,19 @@
 ## 功能
 
 - 菜单栏常驻（`LSUIElement`），无 Dock 图标。
-- 触发键：`Option` / `Command` / `Control` / `Shift` 任意组合，或显式选择“无触发键”。
+- 触发键：`Option` / `Command` / `Control` / `Shift` 任意组合，或显式选择“无触发键”；支持“严格匹配”（不允许多余修饰键）。
 - 悬停时间：预置 `200 / 300 / 500 / 800 ms`，自定义 `100–2000 ms`；鼠标滑动期间不判断，停稳约 100 ms 后解析并计时。
 - 打开目标复选框 + 各自动作（单击 / 双击 / 右键）：
   - 文件（后缀过滤，默认 `双击`）
   - 文件夹（默认 `双击`）
   - 其他界面元素：按钮、链接、边栏、路径栏、工具栏、文本行等（默认 `单击`）
-- 生效 App 多选（默认仅访达）；列表为空不触发；MouseHover 自身与设置页面不触发。
+- 生效 App 多选（默认仅访达）：可搜索已安装 App 列表勾选、文件选择、运行中 App、拖拽 `.app`；支持“所有 App”通配与按 App 覆盖动作规则（跟随全局/不触发/单击/双击/右键）；列表为空不触发；MouseHover 自身与设置页面不触发。
 - 任意位置触发，不限于 Finder 内容区。
-- **悬停激活未激活窗口**（默认关闭）：悬停在生效 App 的未激活窗口达到延迟后将其激活到前台，不发送点击。
+- **悬停激活未激活窗口**（默认关闭）：悬停在未激活窗口达到延迟后将其激活到前台，不发送点击；可选“任意 App（不受生效 App 限制）”“激活后继续执行目标动作”，激活后 0.5 秒保护期防止误点。
 - Finder 返回 / 前进按钮悬停保持不动自动重复，间隔可配置（默认 `1000 ms`，范围 `200–5000 ms`）。
 - 冷却仅限制同一目标短时间重复进入；不同目标可立即触发。
-- 开机启动（`SMAppService.mainApp`）、中英文设置、辅助功能权限引导。
+- 菜单栏快捷控制：状态摘要、暂停 5/30 分钟、恢复、窗口激活快捷开关、悬停时间预设、权限/事件监听状态与图标区分。
+- 配置导出/导入 JSON、恢复默认设置；开机启动（`SMAppService.mainApp`）、中英文设置、辅助功能权限引导。
 - `CGEventTap`（`listenOnly`）监听事件，不拦截系统事件；AX 查询在后台队列执行并去抖/缓存。
 
 ## 构建
@@ -31,7 +32,7 @@
 ./scripts/make_icon.sh           # 重新生成 Resources/MouseHover.icns
 ```
 
-- Xcode：打开根目录 `Package.swift`，运行 `MouseHover` scheme。
+- Xcode：打开根目录 `Package.swift`，运行 `MouseHover` scheme。构建默认产出 Universal Binary（arm64 + x86_64），版本号自动写入 `Info.plist`；DMG 使用应用图标作为卷图标。
 - 构建脚本会自动创建本地签名证书 `MouseHover Local Signing`（登录钥匙串），使重建后的 App 保持相同的签名要求，辅助功能授权无需重复授予。可用 `MOUSEHOVER_SIGN_IDENTITY` 指定其他签名身份。
 - 对外分发需 Apple Developer Program 的 **Developer ID Application** 证书 + 公证：
 
@@ -71,14 +72,19 @@ NOTARY_PROFILE="mousehover-notary" ./scripts/package_dmg.sh 1.0.0
 | --- | --- | --- |
 | `enabled` | `true` | 总开关 |
 | `triggerModifiers` | `Option` | 修饰键组合；空集合 = 无触发键 |
+| `strictTriggerModifiers` | `false` | 是否严格匹配（不允许多余修饰键） |
 | `hoverDelayMs` | `300` | 悬停时间（100–2000 ms） |
 | `autoRepeatIntervalMs` | `1000` | 返回/前进自动重复间隔（200–5000 ms） |
 | `effectiveBundleIDs` | `["com.apple.finder"]` | 生效 App 的 bundleIdentifier 列表 |
+| `effectiveAllApps` | `false` | 所有 App 生效（仍排除 MouseHover 自身与登录窗口） |
+| `appActionOverrides` | `{}` | 按 App 覆盖动作规则：`disabled` / `singleClick` / `doubleClick` / `rightClick` |
 | `openFiles` / `fileAction` | `true` / `doubleClick` | 文件目标及动作（`singleClick` / `doubleClick` / `rightClick`） |
 | `openFolders` / `folderAction` | `true` / `doubleClick` | 文件夹目标及动作 |
 | `openOtherElements` / `otherAction` | `true` / `singleClick` | 其他界面元素目标及动作 |
 | `fileExtensions` | `[]` | 文件后缀过滤；逗号/空格分隔，大小写与点号不敏感，空 = 全部 |
 | `activateInactiveWindow` | `false` | 是否悬停激活未激活窗口 |
+| `activateAnyAppWindow` | `false` | 激活任意 App 的未激活窗口（不受生效 App 限制） |
+| `continueActionAfterActivation` | `false` | 激活窗口后继续执行该目标动作 |
 | `launchAtLogin` | `false` | 登录时自动启动 |
 | `language` | `zh-Hans` | `zh-Hans` / `en` |
 
@@ -94,14 +100,17 @@ NOTARY_PROFILE="mousehover-notary" ./scripts/package_dmg.sh 1.0.0
 
 ## 测试
 
-- 单元测试共 **49** 个（状态机、触发键、目标过滤、动作映射、配置持久化/迁移）：
+- 单元测试共 **59** 个（状态机、触发键严格匹配、目标过滤、动作映射、配置持久化/迁移/导入导出、HoverMonitor 时序/暂停/窗口激活/自动重复/按 App 覆盖）：
 
 ```bash
 swift test   # 需要完整 Xcode 工具链提供 XCTest
 ```
 
-- GitHub Actions：`.github/workflows/tests.yml` 在 push `main`、PR、手动触发时运行 `swift test` 与 `swift build -c release`。
+- GitHub Actions：
+  - `.github/workflows/tests.yml`：push `main`、PR、手动触发运行 `swift test` 与 release 构建。
+  - `.github/workflows/release.yml`：tag `v*` 或手动触发构建并上传 DMG 产物（本地签名证书，未公证）。
 - 已用本地测试进程在真实 Finder 验证：整行文件/文件夹识别、窗口激活、路径栏/边栏/返回按钮单击、快速下钻、返回按钮自动重复、滑动暂停、合成单击/双击。
+- 设置页冒烟：三标签页、App 覆盖规则、所有 App 开关、严格匹配、窗口激活子选项、App 选择器与英文切换通过。
 - 未验证：`SMAppService` 注册、多显示器/Stage Manager、完整 Xcode `xcodebuild` 构建。
 
 ## License

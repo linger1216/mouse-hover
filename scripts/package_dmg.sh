@@ -17,7 +17,7 @@ if [[ "$IDENTITY" == "Developer ID Application"* ]]; then
     IS_DEVELOPER_ID=1
 fi
 
-MOUSEHOVER_SIGN_IDENTITY="$IDENTITY" MOUSEHOVER_SKIP_INSTALL=1 ./scripts/build_app.sh release
+MOUSEHOVER_SIGN_IDENTITY="$IDENTITY" MOUSEHOVER_SKIP_INSTALL=1 MOUSEHOVER_VERSION="$VERSION" ./scripts/build_app.sh release
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/mousehover-dmg.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
@@ -25,7 +25,18 @@ trap 'rm -rf "$STAGE"' EXIT
 ditto "$APP" "$STAGE/MouseHover.app"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
-hdiutil create -volname "MouseHover" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+RW_DMG="$(mktemp "${TMPDIR:-/tmp}/mousehover-rw.XXXXXX.dmg")"
+trap 'rm -rf "$STAGE" "$RW_DMG"' EXIT
+hdiutil create -volname "MouseHover" -srcfolder "$STAGE" -ov -format UDRW "$RW_DMG" >/dev/null
+MOUNT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mousehover-mount.XXXXXX")"
+if hdiutil attach "$RW_DMG" -nobrowse -readwrite -mountpoint "$MOUNT_DIR" >/dev/null 2>&1; then
+    cp Resources/MouseHover.icns "$MOUNT_DIR/.VolumeIcon.icns" 2>/dev/null || true
+    SetFile -a C "$MOUNT_DIR" 2>/dev/null || true
+    hdiutil detach "$MOUNT_DIR" >/dev/null 2>&1 || true
+fi
+rmdir "$MOUNT_DIR" 2>/dev/null || true
+hdiutil convert "$RW_DMG" -format UDZO -o "$DMG" >/dev/null
+rm -f "$RW_DMG"
 
 if [ "$IS_DEVELOPER_ID" = "1" ]; then
     codesign --force --sign "$IDENTITY" --timestamp --identifier com.mousehover.app "$DMG"

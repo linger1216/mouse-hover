@@ -2,6 +2,10 @@ import AppKit
 import ApplicationServices
 import Foundation
 
+protocol HoverTargetResolving {
+    func resolveHover(at point: CGPoint) -> HoverResolution
+}
+
 struct HoverResolution {
     let target: HoverTarget?
     let bundleID: String?
@@ -9,7 +13,7 @@ struct HoverResolution {
 }
 
 /// 通用目标解析：通过系统级 AX 命中光标下的元素，分类为文件、文件夹、其他界面元素或未激活窗口。
-final class SystemTargetResolver {
+final class SystemTargetResolver: HoverTargetResolving {
     private static let maxDepth = 16
     private static let finderBundleID = "com.apple.finder"
     private static let ignoredPathPrefixes = [
@@ -184,11 +188,12 @@ final class SystemTargetResolver {
             let suffix = rect.map { "\(Int($0.midX)),\(Int($0.midY))" } ?? "\(Int(point.x)),\(Int(point.y))"
             let label = desc.lowercased()
             let isNavigationButton = Self.navigationLabels.contains(label)
+            let identifier = isNavigationButton ? "toolbar:\(desc)" : "toolbar:\(desc):\(suffix)"
             return HoverTarget(
                 path: "",
                 isDirectory: false,
                 kind: .other,
-                identifier: "toolbar:\(desc):\(suffix)",
+                identifier: identifier,
                 autoRepeat: isNavigationButton
             )
         }

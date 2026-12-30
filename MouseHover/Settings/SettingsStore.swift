@@ -12,6 +12,7 @@ final class SettingsStore {
     private enum Key {
         static let enabled = "enabled"
         static let triggerModifiers = "triggerModifiers"
+        static let strictTriggerModifiers = "strictTriggerModifiers"
         static let hoverDelayMs = "hoverDelayMs"
         static let autoRepeatIntervalMs = "autoRepeatIntervalMs"
         static let legacyOpenTarget = "openTarget"
@@ -19,6 +20,8 @@ final class SettingsStore {
         static let openFolders = "openFolders"
         static let openOtherElements = "openOtherElements"
         static let activateInactiveWindow = "activateInactiveWindow"
+        static let activateAnyAppWindow = "activateAnyAppWindow"
+        static let continueActionAfterActivation = "continueActionAfterActivation"
         static let legacyOpenSidebarItems = "openSidebarItems"
         static let legacyOpenPathBarItems = "openPathBarItems"
         static let legacyOpenNavigationButtons = "openNavigationButtons"
@@ -29,6 +32,8 @@ final class SettingsStore {
         static let folderAction = "folderAction"
         static let otherAction = "otherAction"
         static let effectiveBundleIDs = "effectiveBundleIDs"
+        static let effectiveAllApps = "effectiveAllApps"
+        static let appActionOverrides = "appActionOverrides"
         static let legacyMonitoredApp = "monitoredApp"
         static let language = "language"
     }
@@ -48,6 +53,14 @@ final class SettingsStore {
         didSet {
             guard !isLoading, triggerModifiers != oldValue else { return }
             defaults.set(NSNumber(value: triggerModifiers.rawValue), forKey: Key.triggerModifiers)
+            notifyChange()
+        }
+    }
+
+    var strictTriggerModifiers: Bool {
+        didSet {
+            guard !isLoading, strictTriggerModifiers != oldValue else { return }
+            defaults.set(strictTriggerModifiers, forKey: Key.strictTriggerModifiers)
             notifyChange()
         }
     }
@@ -80,6 +93,22 @@ final class SettingsStore {
         didSet {
             guard !isLoading, activateInactiveWindow != oldValue else { return }
             defaults.set(activateInactiveWindow, forKey: Key.activateInactiveWindow)
+            notifyChange()
+        }
+    }
+
+    var activateAnyAppWindow: Bool {
+        didSet {
+            guard !isLoading, activateAnyAppWindow != oldValue else { return }
+            defaults.set(activateAnyAppWindow, forKey: Key.activateAnyAppWindow)
+            notifyChange()
+        }
+    }
+
+    var continueActionAfterActivation: Bool {
+        didSet {
+            guard !isLoading, continueActionAfterActivation != oldValue else { return }
+            defaults.set(continueActionAfterActivation, forKey: Key.continueActionAfterActivation)
             notifyChange()
         }
     }
@@ -148,6 +177,24 @@ final class SettingsStore {
         }
     }
 
+    /// 是否允许所有 App 生效（仍排除 MouseHover 自身与登录窗口）。
+    var effectiveAllApps: Bool {
+        didSet {
+            guard !isLoading, effectiveAllApps != oldValue else { return }
+            defaults.set(effectiveAllApps, forKey: Key.effectiveAllApps)
+            notifyChange()
+        }
+    }
+
+    /// 按 App 覆盖动作规则（bundleID -> AppActionOverride.rawValue）；未记录表示跟随全局。
+    var appActionOverrides: [String: String] {
+        didSet {
+            guard !isLoading, appActionOverrides != oldValue else { return }
+            defaults.set(appActionOverrides, forKey: Key.appActionOverrides)
+            notifyChange()
+        }
+    }
+
     /// 生效 App 的 bundleIdentifier 列表；仅当前台 App 命中时触发。
     var effectiveBundleIDs: [String] {
         didSet {
@@ -199,6 +246,7 @@ final class SettingsStore {
         } else {
             triggerModifiers = [.option]
         }
+        strictTriggerModifiers = defaults.bool(forKey: Key.strictTriggerModifiers)
 
         if let value = defaults.object(forKey: Key.hoverDelayMs) as? Int {
             hoverDelayMs = min(max(value, Self.minHoverDelayMs), Self.maxHoverDelayMs)
@@ -243,6 +291,8 @@ final class SettingsStore {
             openOtherElements = legacyFlags.isEmpty ? true : legacyFlags.contains(true)
         }
         activateInactiveWindow = defaults.bool(forKey: Key.activateInactiveWindow)
+        activateAnyAppWindow = defaults.bool(forKey: Key.activateAnyAppWindow)
+        continueActionAfterActivation = defaults.bool(forKey: Key.continueActionAfterActivation)
 
         if let stored = defaults.stringArray(forKey: Key.effectiveBundleIDs) {
             effectiveBundleIDs = Self.normalizeBundleIDs(stored)
@@ -251,6 +301,9 @@ final class SettingsStore {
         } else {
             effectiveBundleIDs = ["com.apple.finder"]
         }
+        effectiveAllApps = defaults.bool(forKey: Key.effectiveAllApps)
+        let storedOverrides = defaults.dictionary(forKey: Key.appActionOverrides) as? [String: String] ?? [:]
+        appActionOverrides = storedOverrides.filter { AppActionOverride(rawValue: $0.value) != nil }
 
         fileExtensions = OpenTargetFilter.normalize(defaults.stringArray(forKey: Key.fileExtensions) ?? [])
 
@@ -271,6 +324,142 @@ final class SettingsStore {
 
         isLoading = false
     }
+
+    func actionOverride(for bundleID: String) -> AppActionOverride {
+        guard let raw = appActionOverrides[bundleID], let value = AppActionOverride(rawValue: raw) else {
+            return .inherit
+        }
+        return value
+    }
+
+    func setActionOverride(_ value: AppActionOverride, for bundleID: String) {
+        var updated = appActionOverrides
+        if value == .inherit {
+            updated.removeValue(forKey: bundleID)
+        } else {
+            updated[bundleID] = value.rawValue
+        }
+        if updated != appActionOverrides {
+            appActionOverrides = updated
+        }
+    }
+
+    /// 某 App 是否处于生效范围（排除 MouseHover 自身与登录窗口）。
+    func isAppEffective(_ bundleID: String) -> Bool {
+        guard !bundleID.isEmpty else { return false }
+        if bundleID == Bundle.main.bundleIdentifier || Self.excludedBundleIDs.contains(bundleID) {
+            return false
+        }
+        return effectiveAllApps || effectiveBundleIDs.contains(bundleID)
+    }
+
+    // MARK: - 配置导入 / 导出 / 重置
+
+    struct ExportedSettings: Codable, Equatable {
+        var enabled: Bool
+        var triggerModifiers: UInt64
+        var strictTriggerModifiers: Bool
+        var hoverDelayMs: Int
+        var autoRepeatIntervalMs: Int
+        var effectiveBundleIDs: [String]
+        var effectiveAllApps: Bool
+        var appActionOverrides: [String: String]?
+        var openFiles: Bool
+        var openFolders: Bool
+        var openOtherElements: Bool
+        var fileAction: TriggerAction
+        var folderAction: TriggerAction
+        var otherAction: TriggerAction
+        var fileExtensions: [String]
+        var activateInactiveWindow: Bool
+        var activateAnyAppWindow: Bool
+        var continueActionAfterActivation: Bool
+        var launchAtLogin: Bool
+        var language: AppLanguage
+    }
+
+    func exportConfiguration() throws -> Data {
+        let exported = ExportedSettings(
+            enabled: enabled,
+            triggerModifiers: triggerModifiers.rawValue,
+            strictTriggerModifiers: strictTriggerModifiers,
+            hoverDelayMs: hoverDelayMs,
+            autoRepeatIntervalMs: autoRepeatIntervalMs,
+            effectiveBundleIDs: effectiveBundleIDs,
+            effectiveAllApps: effectiveAllApps,
+            appActionOverrides: appActionOverrides,
+            openFiles: openFiles,
+            openFolders: openFolders,
+            openOtherElements: openOtherElements,
+            fileAction: fileAction,
+            folderAction: folderAction,
+            otherAction: otherAction,
+            fileExtensions: fileExtensions,
+            activateInactiveWindow: activateInactiveWindow,
+            activateAnyAppWindow: activateAnyAppWindow,
+            continueActionAfterActivation: continueActionAfterActivation,
+            launchAtLogin: launchAtLogin,
+            language: language
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(exported)
+    }
+
+    func importConfiguration(from data: Data) throws {
+        let exported = try JSONDecoder().decode(ExportedSettings.self, from: data)
+        apply(exported)
+    }
+
+    func resetToDefaults() {
+        apply(ExportedSettings(
+            enabled: true,
+            triggerModifiers: ModifierSet([.option]).rawValue,
+            strictTriggerModifiers: false,
+            hoverDelayMs: Self.defaultHoverDelayMs,
+            autoRepeatIntervalMs: Self.defaultAutoRepeatIntervalMs,
+            effectiveBundleIDs: ["com.apple.finder"],
+            effectiveAllApps: false,
+            appActionOverrides: [:],
+            openFiles: true,
+            openFolders: true,
+            openOtherElements: true,
+            fileAction: .doubleClick,
+            folderAction: .doubleClick,
+            otherAction: .singleClick,
+            fileExtensions: [],
+            activateInactiveWindow: false,
+            activateAnyAppWindow: false,
+            continueActionAfterActivation: false,
+            launchAtLogin: false,
+            language: .chinese
+        ))
+    }
+
+    private func apply(_ exported: ExportedSettings) {
+        enabled = exported.enabled
+        triggerModifiers = ModifierSet(rawValue: exported.triggerModifiers).intersection(.supported)
+        strictTriggerModifiers = exported.strictTriggerModifiers
+        hoverDelayMs = exported.hoverDelayMs
+        autoRepeatIntervalMs = exported.autoRepeatIntervalMs
+        effectiveBundleIDs = Self.normalizeBundleIDs(exported.effectiveBundleIDs)
+        effectiveAllApps = exported.effectiveAllApps
+        appActionOverrides = (exported.appActionOverrides ?? [:]).filter { AppActionOverride(rawValue: $0.value) != nil }
+        openFiles = exported.openFiles
+        openFolders = exported.openFolders
+        openOtherElements = exported.openOtherElements
+        fileAction = exported.fileAction
+        folderAction = exported.folderAction
+        otherAction = exported.otherAction
+        fileExtensions = OpenTargetFilter.normalize(exported.fileExtensions)
+        activateInactiveWindow = exported.activateInactiveWindow
+        activateAnyAppWindow = exported.activateAnyAppWindow
+        continueActionAfterActivation = exported.continueActionAfterActivation
+        launchAtLogin = exported.launchAtLogin
+        language = exported.language
+    }
+
+    static let excludedBundleIDs: Set<String> = ["com.apple.loginwindow", "com.mousehover.app"]
 
     private func notifyChange() {
         onChange?()

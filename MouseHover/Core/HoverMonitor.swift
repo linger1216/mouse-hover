@@ -11,16 +11,31 @@ final class HoverMonitor {
     private static let axMinDispatchInterval: TimeInterval = 0.025
     private static let settleInterval: TimeInterval = 0.1
     private static let movementThreshold: CGFloat = 1.5
+    private static let activationGraceInterval: TimeInterval = 0.5
+    private static let activationContinuationDelay: TimeInterval = 0.18
 
     private let store: SettingsStore
-    private let resolver = SystemTargetResolver()
-    private let opener = OpenActionService()
+    private let resolver: HoverTargetResolving
+    private let opener: HoverActionPerforming
     private let axQueue = DispatchQueue(label: "com.mousehover.ax", qos: .userInteractive)
+    private let frontmostBundleIDProvider: () -> String?
+    private let flagsProvider: () -> CGEventFlags
+    private let leftMouseDownProvider: () -> Bool
+    private let mouseLocationProvider: () -> CGPoint
     private var machine: HoverStateMachine
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var activationObserver: NSObjectProtocol?
+    private var appActiveObserver: NSObjectProtocol?
+    private var pausedUntil: TimeInterval = -.infinity
+    private var pauseWork: DispatchWorkItem?
+    private var activationGraceUntil: TimeInterval = -.infinity
+    private var activationContinuationWork: DispatchWorkItem?
+    var onStateChange: (() -> Void)?
+
+    var isEventTapRunning: Bool { eventTap != nil }
+    var isPaused: Bool { Self.uptime() < pausedUntil }
     private var timerWork: DispatchWorkItem?
     private var timerGeneration = 0
     private var settleWork: DispatchWorkItem?
@@ -43,8 +58,22 @@ final class HoverMonitor {
     private var resolveThrottleWork: DispatchWorkItem?
     private var lastAXDispatchTime: TimeInterval = 0
 
-    init(store: SettingsStore) {
+    init(
+        store: SettingsStore,
+        resolver: HoverTargetResolving = SystemTargetResolver(),
+        opener: HoverActionPerforming = OpenActionService(),
+        frontmostBundleIDProvider: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
+        flagsProvider: @escaping () -> CGEventFlags = { CGEventSource.flagsState(.combinedSessionState) },
+        leftMouseDownProvider: @escaping () -> Bool = { CGEventSource.buttonState(.combinedSessionState, button: .left) },
+        mouseLocationProvider: @escaping () -> CGPoint = { CGEvent(source: nil)?.location ?? .zero }
+    ) {
         self.store = store
+        self.resolver = resolver
+        self.opener = opener
+        self.frontmostBundleIDProvider = frontmostBundleIDProvider
+        self.flagsProvider = flagsProvider
+        self.leftMouseDownProvider = leftMouseDownProvider
+        self.mouseLocationProvider = mouseLocationProvider
         self.machine = HoverStateMachine(config: Self.configuration(from: store))
         store.onChange = { [weak self] in self?.settingsDidChange() }
     }
@@ -52,6 +81,9 @@ final class HoverMonitor {
     deinit {
         if let observer = activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        if let observer = appActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 
@@ -66,6 +98,13 @@ final class HoverMonitor {
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             self?.handleAppActivation(bundleID: app?.bundleIdentifier)
         }
+        appActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.ensureEventTapRunning()
+        }
         ensureEventTapRunning()
     }
 
@@ -73,9 +112,16 @@ final class HoverMonitor {
         cancelTimer()
         cancelSettle()
         cancelRepeat()
+        cancelActivationContinuation()
+        pauseWork?.cancel()
+        pauseWork = nil
         if let observer = activationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             activationObserver = nil
+        }
+        if let observer = appActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
+            appActiveObserver = nil
         }
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
@@ -93,6 +139,7 @@ final class HoverMonitor {
         if eventTap != nil { return }
         guard PermissionService.isTrusted else {
             Self.logger.notice("辅助功能权限未授予，事件监听未启动")
+            onStateChange?()
             return
         }
 
@@ -113,6 +160,7 @@ final class HoverMonitor {
             userInfo: Unmanaged.passUnretained(self).toOpaque()
         ) else {
             Self.logger.error("创建 CGEventTap 失败（缺少辅助功能权限？）")
+            onStateChange?()
             return
         }
 
@@ -122,6 +170,36 @@ final class HoverMonitor {
         eventTap = tap
         runLoopSource = source
         Self.logger.notice("CGEventTap 已启动")
+        onStateChange?()
+    }
+
+    // MARK: - 暂停
+
+    func pause(for duration: TimeInterval) {
+        let now = Self.uptime()
+        pausedUntil = now + duration
+        pauseWork?.cancel()
+        cancelTimer()
+        cancelSettle()
+        cancelRepeat()
+        cancelActivationContinuation()
+        apply(machine.handle(.mouseOffTarget(now: now)))
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pauseWork = nil
+            self.pausedUntil = -.infinity
+            self.onStateChange?()
+        }
+        pauseWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        onStateChange?()
+    }
+
+    func resume() {
+        pauseWork?.cancel()
+        pauseWork = nil
+        pausedUntil = -.infinity
+        onStateChange?()
     }
 
     // MARK: - CGEventTap 回调
@@ -133,7 +211,7 @@ final class HoverMonitor {
         return Unmanaged.passUnretained(event)
     }
 
-    private func handleEvent(type: CGEventType, event: CGEvent) {
+    func handleEvent(type: CGEventType, event: CGEvent) {
         if event.getIntegerValueField(.eventSourceUserData) == OpenActionService.syntheticEventMagic {
             return
         }
@@ -148,16 +226,22 @@ final class HoverMonitor {
         case .leftMouseDown, .leftMouseDragged:
             cancelSettle()
             cancelRepeat()
+            cancelActivationContinuation()
             apply(machine.handle(.dragBegan(now: now)))
         case .leftMouseUp:
             handleMouseMotion(at: event.location, now: now)
         case .flagsChanged:
-            let satisfied = TriggerKeyMatcher.isSatisfied(required: store.triggerModifiers, flags: event.flags)
+            let satisfied = TriggerKeyMatcher.isSatisfied(
+                required: store.triggerModifiers,
+                flags: event.flags,
+                strict: store.strictTriggerModifiers
+            )
             if satisfied {
-                let point = CGEvent(source: nil)?.location ?? event.location
+                let point = mouseLocationProvider()
                 evaluate(at: point, flags: event.flags, now: now)
             } else {
                 cancelRepeat()
+                cancelActivationContinuation()
                 apply(machine.handle(.modifiers(satisfied: false, now: now)))
             }
         default:
@@ -175,6 +259,7 @@ final class HoverMonitor {
         }
         lastMousePoint = point
         cancelRepeat()
+        cancelActivationContinuation()
         // 滑动开始：作废仍在飞行中的旧位置 AX 查询结果，避免旧目标在光标移走后生效
         resolveGeneration += 1
         queuedResolve = nil
@@ -190,7 +275,7 @@ final class HoverMonitor {
             guard let self, self.settleGeneration == generation else { return }
             self.settleWork = nil
             let settlePoint = self.lastMousePoint ?? point
-            let flags = CGEventSource.flagsState(.combinedSessionState)
+            let flags = flagsProvider()
             self.evaluate(at: settlePoint, flags: flags, now: Self.uptime())
         }
         settleWork = work
@@ -204,8 +289,10 @@ final class HoverMonitor {
     }
 
     private func handleAppActivation(bundleID: String?) {
+        if eventTap == nil { ensureEventTapRunning() }
         // 前台 App 切换时取消任何待触发状态；新 App 是否在生效列表由下次移动/评估判断。
         cancelRepeat()
+        cancelActivationContinuation()
         apply(machine.handle(.mouseOffTarget(now: Self.uptime())))
         lastResolve = nil
     }
@@ -213,7 +300,7 @@ final class HoverMonitor {
     // MARK: - 评估与 AX 解析
 
     private func evaluate(at point: CGPoint, flags: CGEventFlags, now: TimeInterval) {
-        guard store.enabled else {
+        guard store.enabled, !isPaused else {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
@@ -221,7 +308,11 @@ final class HoverMonitor {
             apply(machine.handle(.dragBegan(now: now)))
             return
         }
-        guard TriggerKeyMatcher.isSatisfied(required: store.triggerModifiers, flags: flags) else {
+        guard TriggerKeyMatcher.isSatisfied(
+            required: store.triggerModifiers,
+            flags: flags,
+            strict: store.strictTriggerModifiers
+        ) else {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
@@ -282,29 +373,51 @@ final class HoverMonitor {
     private func applyResolved(_ resolution: HoverResolution?, now: TimeInterval) {
         let resolved = resolution?.target
         Self.logger.debug("applyResolved kind=\(resolved.map { String(describing: $0.kind) } ?? "nil", privacy: .public) id=\(resolved?.identifier ?? "-", privacy: .public) path=\(resolved?.path ?? "", privacy: .public) bundle=\(resolution?.bundleID ?? "-", privacy: .public) inactive=\(resolution?.isInactiveWindow ?? false, privacy: .public)")
-        guard store.enabled, !isLeftMouseButtonDown() else {
+        guard store.enabled, !isPaused, !isLeftMouseButtonDown() else {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
-        let currentFlags = CGEventSource.flagsState(.combinedSessionState)
-        guard TriggerKeyMatcher.isSatisfied(required: store.triggerModifiers, flags: currentFlags) else {
+        let currentFlags = flagsProvider()
+        guard TriggerKeyMatcher.isSatisfied(
+            required: store.triggerModifiers,
+            flags: currentFlags,
+            strict: store.strictTriggerModifiers
+        ) else {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
         guard let resolution,
               let bundleID = resolution.bundleID,
-              isEffectiveApp(bundleID),
               let target = resolution.target
         else {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
         }
-        // 普通目标必须来自当前前台 App；未激活窗口由窗口激活流程处理。
-        if target.kind != .inactiveWindow,
-           NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundleID
-        {
+        if store.actionOverride(for: bundleID) == .disabled {
             apply(machine.handle(.mouseOffTarget(now: now)))
             return
+        }
+        if target.kind == .inactiveWindow {
+            let allowed = store.activateAnyAppWindow || store.isAppEffective(bundleID)
+            guard allowed, store.isAppEffective(bundleID) || (store.activateAnyAppWindow && !Self.isExcluded(bundleID)) else {
+                apply(machine.handle(.mouseOffTarget(now: now)))
+                return
+            }
+        } else {
+            guard store.isAppEffective(bundleID) else {
+                apply(machine.handle(.mouseOffTarget(now: now)))
+                return
+            }
+            // 普通目标必须来自当前前台 App；未激活窗口由窗口激活流程处理。
+            if frontmostBundleIDProvider() != bundleID {
+                apply(machine.handle(.mouseOffTarget(now: now)))
+                return
+            }
+            // 激活窗口后的短暂保护期内不触发普通动作。
+            if now < activationGraceUntil {
+                apply(machine.handle(.mouseOffTarget(now: now)))
+                return
+            }
         }
         guard passesFilter(target) else {
             apply(machine.handle(.mouseOffTarget(now: now)))
@@ -346,16 +459,22 @@ final class HoverMonitor {
 
         case let .fire(target):
             cancelTimer()
+            guard !isPaused else { return }
             Self.logger.debug("触发目标: kind=\(String(describing: target.kind), privacy: .public) id=\(target.identifier ?? "-", privacy: .public) path=\(target.path, privacy: .public)")
-            let point = CGEvent(source: nil)?.location ?? .zero
+            let point = mouseLocationProvider()
             if target.kind == .inactiveWindow {
+                let now = Self.uptime()
+                activationGraceUntil = now + Self.activationGraceInterval
                 opener.perform(plan: .activateWindow, at: point)
+                if store.continueActionAfterActivation {
+                    scheduleActivationContinuation(at: point)
+                }
                 return
             }
-            guard let frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
-                  isEffectiveApp(frontBundleID)
+            guard let frontBundleID = frontmostBundleIDProvider(),
+                  store.isAppEffective(frontBundleID)
             else { return }
-            let plan = ActionPlanner.plan(target: target, actions: store.targetActions)
+            let plan = plannedGesture(for: target, bundleID: frontBundleID)
             opener.perform(plan: plan, at: point)
             if target.autoRepeat {
                 scheduleAutoRepeat(for: target, at: point)
@@ -397,18 +516,23 @@ final class HoverMonitor {
     private func performAutoRepeat(generation: Int) {
         guard let target = repeatTarget,
               store.enabled,
+              !isPaused,
               !isLeftMouseButtonDown()
         else {
             cancelRepeat()
             return
         }
-        let currentPoint = CGEvent(source: nil)?.location ?? repeatPoint
+        let currentPoint = mouseLocationProvider()
         guard hypot(currentPoint.x - repeatPoint.x, currentPoint.y - repeatPoint.y) < 2 else {
             cancelRepeat()
             return
         }
-        let flags = CGEventSource.flagsState(.combinedSessionState)
-        guard TriggerKeyMatcher.isSatisfied(required: store.triggerModifiers, flags: flags) else {
+        let flags = flagsProvider()
+        guard TriggerKeyMatcher.isSatisfied(
+            required: store.triggerModifiers,
+            flags: flags,
+            strict: store.strictTriggerModifiers
+        ) else {
             cancelRepeat()
             return
         }
@@ -420,8 +544,8 @@ final class HoverMonitor {
                 guard let resolution,
                       !resolution.isInactiveWindow,
                       let bundleID = resolution.bundleID,
-                      self.isEffectiveApp(bundleID),
-                      NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleID,
+                      self.store.isAppEffective(bundleID),
+                      frontmostBundleIDProvider() == bundleID,
                       let resolved = resolution.target,
                       resolved == target,
                       resolved.autoRepeat,
@@ -430,7 +554,8 @@ final class HoverMonitor {
                     self.cancelRepeat()
                     return
                 }
-                self.opener.perform(plan: ActionPlanner.plan(target: resolved, actions: self.store.targetActions), at: point)
+                let plan = self.plannedGesture(for: resolved, bundleID: bundleID)
+                self.opener.perform(plan: plan, at: point)
                 self.scheduleAutoRepeat(for: resolved, at: point)
             }
         }
@@ -456,12 +581,71 @@ final class HoverMonitor {
         machine.updateConfiguration(Self.configuration(from: store))
         cancelSettle()
         cancelRepeat()
+        cancelActivationContinuation()
         if let action = machine.resetPending() {
             apply(action)
         } else {
             cancelTimer()
         }
         lastResolve = nil
+        onStateChange?()
+    }
+
+    private func plannedGesture(for target: HoverTarget, bundleID: String) -> HoverGesture {
+        switch store.actionOverride(for: bundleID) {
+        case .singleClick: return .singleClick
+        case .doubleClick: return .doubleClick
+        case .rightClick: return .rightClick
+        case .disabled, .inherit:
+            return ActionPlanner.plan(target: target, actions: store.targetActions)
+        }
+    }
+
+    // MARK: - 激活窗口后续动作
+
+    private func scheduleActivationContinuation(at point: CGPoint) {
+        cancelActivationContinuation()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.activationContinuationWork = nil
+            self.performActivationContinuation(at: point)
+        }
+        activationContinuationWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.activationContinuationDelay, execute: work)
+    }
+
+    private func cancelActivationContinuation() {
+        activationContinuationWork?.cancel()
+        activationContinuationWork = nil
+    }
+
+    private func performActivationContinuation(at point: CGPoint) {
+        guard store.enabled, !isPaused, !isLeftMouseButtonDown() else { return }
+        let current = mouseLocationProvider()
+        guard hypot(current.x - point.x, current.y - point.y) < 4 else { return }
+        let flags = flagsProvider()
+        guard TriggerKeyMatcher.isSatisfied(
+            required: store.triggerModifiers,
+            flags: flags,
+            strict: store.strictTriggerModifiers
+        ) else { return }
+        axQueue.async { [weak self] in
+            guard let self else { return }
+            let resolution = self.resolver.resolveHover(at: current)
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      !resolution.isInactiveWindow,
+                      let bundleID = resolution.bundleID,
+                      self.store.isAppEffective(bundleID),
+                      frontmostBundleIDProvider() == bundleID,
+                      let target = resolution.target,
+                      target.kind != .inactiveWindow,
+                      self.passesFilter(target)
+                else { return }
+                let plan = self.plannedGesture(for: target, bundleID: bundleID)
+                self.opener.perform(plan: plan, at: current)
+            }
+        }
     }
 
     // MARK: - 辅助
@@ -477,16 +661,11 @@ final class HoverMonitor {
         ProcessInfo.processInfo.systemUptime
     }
 
-    private static let excludedBundleIDs: Set<String> = ["com.apple.loginwindow", "com.mousehover.app"]
-
-    /// 目标 App 是否在生效范围内（排除 MouseHover 自身与登录窗口）。
-    private func isEffectiveApp(_ bundleID: String) -> Bool {
-        bundleID != Bundle.main.bundleIdentifier
-            && !Self.excludedBundleIDs.contains(bundleID)
-            && store.effectiveBundleIDs.contains(bundleID)
+    private static func isExcluded(_ bundleID: String) -> Bool {
+        bundleID == Bundle.main.bundleIdentifier || SettingsStore.excludedBundleIDs.contains(bundleID)
     }
 
     private func isLeftMouseButtonDown() -> Bool {
-        CGEventSource.buttonState(.combinedSessionState, button: .left)
+        leftMouseDownProvider()
     }
 }
