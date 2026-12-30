@@ -1,6 +1,6 @@
 cask "mousehover" do
   version "0.1.0"
-  sha256 "6e23290081239380f16f5965c82de9ee4450861b693fb2d83cef14bf14e2ec09"
+  sha256 "acbcc1c7c234328dcdc9a167a18541714c423c7a34984b82e6b4840c7365e026"
 
   url "https://github.com/linger1216/mouse-hover/releases/download/#{version}/MouseHover-#{version}.dmg"
   name "MouseHover"

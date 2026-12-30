@@ -37,6 +37,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             PermissionService.promptIfNeeded()
         }
         UpdateService.shared.autoCheckForUpdate()
+        showChangelogIfNeeded()
+    }
+
+    private func showChangelogIfNeeded() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+        guard Changelog.shouldShow(currentVersion: version) else { return }
+        Changelog.markShown(version: version)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            let language = self.store.language
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = language.text(
+                "MouseHover \(version) 更新内容",
+                "What's New in MouseHover \(version)"
+            )
+            alert.informativeText = Changelog.content(for: version, language: language)
+            alert.addButton(withTitle: language.text("好的", "OK"))
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -20,6 +20,7 @@ Native macOS menu bar utility: hover over files, folders, or any other UI elemen
 - Cooldown only throttles re-entering the same target; different targets trigger immediately.
 - Global enable/disable shortcut: record/clear in settings; press once to enable, again to disable (works anywhere; requires at least one modifier).
 - Auto-update: silent GitHub Release check at launch (menu hint when a newer tag exists); the About page shows the current version and provides “Check for Updates” / “Download & Install”, replacing the app and relaunching automatically.
+- First launch after an update shows a short What's New dialog (version + changelog, once per version).
 - Menu bar quick controls: status summary, pause 5/30 minutes, resume, activation toggle, hover-delay presets, permission/event-tap status and distinct icon states.
 - JSON config export/import, reset to defaults; launch at login (`SMAppService.mainApp`), Chinese/English settings, Accessibility permission guidance.
 - `CGEventTap` (`listenOnly`) never blocks system events; AX queries run off the main thread with debounce/cache.
@@ -137,7 +138,7 @@ Legacy keys (`openTarget`, `monitoredApp`, `triggerAction`, `openSidebarItems`, 
 
 ## Tests
 
-- **71** unit tests (state machine, strict trigger matching, target filter, action planning, global hotkey, settings persistence/migration/import-export, HoverMonitor timing/pause/activation/auto-repeat/per-app overrides, update version comparison/Release parsing/download/install replacement):
+- **74** unit tests (state machine, strict trigger matching, target filter, action planning, global hotkey, settings persistence/migration/import-export, HoverMonitor timing/pause/activation/auto-repeat/per-app overrides, update version comparison/Release parsing/download/install replacement, changelog dialog logic):
 
 ```bash
 swift test   # requires a full Xcode toolchain providing XCTest
