@@ -11,7 +11,9 @@ PD_MODULE_DIR="/Library/Developer/CommandLineTools/usr/lib/swift/pm/ManifestAPI/
 BUILD_LOG="$(mktemp "${TMPDIR:-/tmp}/mousehover-build.XXXXXX")"
 trap 'rm -f "$BUILD_LOG"' EXIT
 BUILD_ARGS=()
-if [ "${MOUSEHOVER_UNIVERSAL:-1}" = "1" ]; then
+if [ -n "${MOUSEHOVER_ARCH:-}" ]; then
+    BUILD_ARGS=(--arch "$MOUSEHOVER_ARCH")
+elif [ "${MOUSEHOVER_UNIVERSAL:-1}" = "1" ]; then
     BUILD_ARGS=(--arch arm64 --arch x86_64)
 fi
 

@@ -11,13 +11,18 @@ IDENTITY="${MOUSEHOVER_SIGN_IDENTITY:-MouseHover Local Signing}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-}"
 APP="build/MouseHover.app"
 VERSION="${1:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)}"
-DMG="build/MouseHover-${VERSION}.dmg"
+ARCH="${MOUSEHOVER_ARCH:-}"
+if [ -n "$ARCH" ]; then
+    DMG="build/MouseHover-${VERSION}-${ARCH}.dmg"
+else
+    DMG="build/MouseHover-${VERSION}.dmg"
+fi
 IS_DEVELOPER_ID=0
 if [[ "$IDENTITY" == "Developer ID Application"* ]]; then
     IS_DEVELOPER_ID=1
 fi
 
-MOUSEHOVER_SIGN_IDENTITY="$IDENTITY" MOUSEHOVER_SKIP_INSTALL=1 MOUSEHOVER_VERSION="$VERSION" ./scripts/build_app.sh release
+MOUSEHOVER_SIGN_IDENTITY="$IDENTITY" MOUSEHOVER_SKIP_INSTALL=1 MOUSEHOVER_VERSION="$VERSION" MOUSEHOVER_ARCH="$ARCH" ./scripts/build_app.sh release
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/mousehover-dmg.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT

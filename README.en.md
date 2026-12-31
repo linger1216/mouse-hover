@@ -56,6 +56,7 @@ On first launch, enable MouseHover in **System Settings â†’ Privacy & Security â
 
 - Checks GitHub Releases at launch; the About page shows the current version, lets you check manually, download, install, and relaunch.
 - First launch after an update shows the version and a short changelog.
+- Releases provide a Universal DMG (default) plus separate `arm64` and `x86_64` DMGs.
 - If the locally signed build is blocked by Gatekeeper on first install:
   ```bash
   xattr -dr com.apple.quarantine /Applications/MouseHover.app

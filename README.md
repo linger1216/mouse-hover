@@ -56,6 +56,7 @@ brew install --cask mousehover
 
 - 启动后自动检查 GitHub Release；关于页可查看版本号、手动检查并一键下载安装并重启。
 - 更新后首次打开显示当前版本与简短 change log。
+- Release 同时提供 Universal（默认下载）与 `arm64` / `x86_64` 独立 DMG。
 - 本地自签名版本首次安装若被 Gatekeeper 拦截，可执行：
   ```bash
   xattr -dr com.apple.quarantine /Applications/MouseHover.app

@@ -93,6 +93,21 @@ final class UpdateServiceTests: XCTestCase {
         XCTAssertTrue(threw)
     }
 
+    func testParseReleasePrefersUniversalDMG() throws {
+        let json: [String: Any] = [
+            "tag_name": "0.1.1",
+            "assets": [
+                ["name": "MouseHover-0.1.1-arm64.dmg", "browser_download_url": "https://example.com/arm64.dmg"],
+                ["name": "MouseHover-0.1.1.dmg", "browser_download_url": "https://example.com/universal.dmg"],
+                ["name": "MouseHover-0.1.1-x86_64.dmg", "browser_download_url": "https://example.com/x86_64.dmg"]
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: json)
+        let release = try UpdateService.parseRelease(data: data)
+        XCTAssertEqual(release.assetName, "MouseHover-0.1.1.dmg")
+        XCTAssertEqual(release.assetURL.absoluteString, "https://example.com/universal.dmg")
+    }
+
     func testCheckForUpdateFindsNewerRelease() {
         let service = makeService(currentVersion: "0.1.0")
         MockURLProtocol.handler = { [self] request in

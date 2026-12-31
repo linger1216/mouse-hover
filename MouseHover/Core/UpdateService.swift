@@ -269,7 +269,9 @@ final class UpdateService {
         guard !version.isEmpty, version.first?.isNumber == true else {
             throw UpdateServiceError.invalidVersion
         }
-        guard let asset = decoded.assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") }) else {
+        let dmgs = decoded.assets.filter { $0.name.lowercased().hasSuffix(".dmg") }
+        let preferred = dmgs.first(where: { !isArchSpecificDMG($0.name) }) ?? dmgs.first
+        guard let asset = preferred else {
             throw UpdateServiceError.noDMGAsset
         }
         return UpdateRelease(
@@ -280,6 +282,11 @@ final class UpdateService {
             notes: decoded.body,
             htmlURL: decoded.htmlURL
         )
+    }
+
+    private static func isArchSpecificDMG(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.hasSuffix("-arm64.dmg") || lower.hasSuffix("-x86_64.dmg")
     }
 
     private static func performInstall(
