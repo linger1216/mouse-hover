@@ -4,7 +4,11 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
+	<key>CFBundleDisplayName</key>
+	<string>MouseHover</string>
 	<key>CFBundleExecutable</key>
+	<string>MouseHover</string>
+	<key>CFBundleIconFile</key>
 	<string>MouseHover</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.mousehover.app</string>
@@ -12,25 +16,21 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>MouseHover</string>
-	<key>CFBundleDisplayName</key>
-	<string>MouseHover</string>
-	<key>CFBundleIconFile</key>
-	<string>MouseHover</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>0.1.1</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>NSPrincipalClass</key>
-	<string>NSApplication</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<key>LSApplicationCategoryType</key>
-	<string>public.app-category.utilities</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
 </dict>
 </plist>
