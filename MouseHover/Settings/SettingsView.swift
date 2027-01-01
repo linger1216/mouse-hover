@@ -24,6 +24,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
     private var noTriggerCheckbox: NSButton!
     private var modifierCheckboxes: [(set: ModifierSet, button: NSButton)] = []
     private var strictCheckbox: NSButton!
+    private var triggerModePopup: NSPopUpButton!
     private var triggerSummaryLabel: NSTextField!
     private var triggerWarningLabel: NSTextField!
     private var hotkeyDisplayLabel: NSTextField!
@@ -232,6 +233,19 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
         triggerViews.append(triggerSummaryLabel)
         triggerViews.append(triggerWarningLabel)
         addSection(to: stack, title: lang.text("触发键", "Trigger Key"), views: triggerViews)
+
+        triggerModePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        triggerModePopup.addItems(withTitles: HoverTriggerMode.allCases.map { $0.displayName(lang) })
+        triggerModePopup.target = self
+        triggerModePopup.action = #selector(triggerModeChanged)
+        let triggerModeHint = captionLabel(lang.text(
+            "停留：停稳后触发；快速左右滑动：在目标上快速左右摆动立即触发。",
+            "Dwell: fires after resting on the target; Quick swipe: fires immediately when you swipe left-right over it."
+        ))
+        addSection(to: stack, title: lang.text("触发方式", "Trigger Mode"), views: [
+            row([NSTextField(labelWithString: lang.text("方式", "Mode")), triggerModePopup]),
+            triggerModeHint
+        ])
 
         hotkeyDisplayLabel = NSTextField(labelWithString: "")
         hotkeyDisplayLabel.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
@@ -514,6 +528,7 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
     private func refreshAll() {
         refreshLanguageUI()
         refreshTriggerUI()
+        refreshTriggerModeUI()
         refreshHotkeyUI()
         refreshDelayUI()
         refreshEffectiveAppsUI()
@@ -574,6 +589,12 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
                 )
             }
             triggerWarningLabel.stringValue = warning
+        }
+    }
+
+    private func refreshTriggerModeUI() {
+        if let index = HoverTriggerMode.allCases.firstIndex(of: store.triggerMode) {
+            triggerModePopup.selectItem(at: index)
         }
     }
 
@@ -817,6 +838,13 @@ final class SettingsViewController: NSViewController, NSTextFieldDelegate, NSTab
         if recordHotkeyButton != nil {
             recordHotkeyButton.title = lang.text("录制快捷键", "Record Shortcut")
         }
+    }
+
+    @objc private func triggerModeChanged() {
+        let index = triggerModePopup.indexOfSelectedItem
+        guard HoverTriggerMode.allCases.indices.contains(index) else { return }
+        store.triggerMode = HoverTriggerMode.allCases[index]
+        refreshTriggerModeUI()
     }
 
     @objc private func noTriggerChanged() {

@@ -25,6 +25,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.triggerModifiers, [.option])
         XCTAssertEqual(store.hoverDelayMs, 300)
         XCTAssertEqual(store.autoRepeatIntervalMs, 1000)
+        XCTAssertEqual(store.triggerMode, .dwell)
         XCTAssertTrue(store.openFiles)
         XCTAssertTrue(store.openFolders)
         XCTAssertTrue(store.openOtherElements)
@@ -52,6 +53,7 @@ final class SettingsStoreTests: XCTestCase {
         store.triggerModifiers = [.command, .control]
         store.hoverDelayMs = 800
         store.autoRepeatIntervalMs = 1500
+        store.triggerMode = .flick
         store.openFolders = true
         store.openFiles = false
         store.openOtherElements = false
@@ -75,6 +77,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.triggerModifiers, [.command, .control])
         XCTAssertEqual(reloaded.hoverDelayMs, 800)
         XCTAssertEqual(reloaded.autoRepeatIntervalMs, 1500)
+        XCTAssertEqual(reloaded.triggerMode, .flick)
         XCTAssertTrue(reloaded.openFolders)
         XCTAssertFalse(reloaded.openFiles)
         XCTAssertFalse(reloaded.openOtherElements)
@@ -214,6 +217,7 @@ final class SettingsStoreTests: XCTestCase {
         store.effectiveAllApps = true
         store.setActionOverride(.rightClick, for: "com.apple.TextEdit")
         store.setHotkey(Hotkey(keyCode: 37, modifiers: [.control, .shift]))
+        store.triggerMode = .both
         store.openFiles = false
         store.openFolders = true
         store.openOtherElements = false
@@ -242,6 +246,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertTrue(imported.effectiveAllApps)
         XCTAssertEqual(imported.actionOverride(for: "com.apple.TextEdit"), .rightClick)
         XCTAssertEqual(imported.hotkey, Hotkey(keyCode: 37, modifiers: [.control, .shift]))
+        XCTAssertEqual(imported.triggerMode, .both)
         XCTAssertFalse(imported.openFiles)
         XCTAssertTrue(imported.openFolders)
         XCTAssertFalse(imported.openOtherElements)
@@ -261,6 +266,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertFalse(imported.strictTriggerModifiers)
         XCTAssertEqual(imported.hoverDelayMs, 300)
         XCTAssertEqual(imported.autoRepeatIntervalMs, 1000)
+        XCTAssertEqual(imported.triggerMode, .dwell)
         XCTAssertEqual(imported.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertFalse(imported.effectiveAllApps)
         XCTAssertTrue(imported.appActionOverrides.isEmpty)

@@ -48,3 +48,18 @@ enum AppActionOverride: String, CaseIterable, Codable {
         }
     }
 }
+
+/// 触发方式：停留触发 / 快速左右滑动触发 / 两者皆可。
+enum HoverTriggerMode: String, CaseIterable, Codable {
+    case dwell
+    case flick
+    case both
+
+    func displayName(_ language: AppLanguage) -> String {
+        switch self {
+        case .dwell: return language.text("停留", "Dwell")
+        case .flick: return language.text("快速左右滑动", "Quick swipe")
+        case .both: return language.text("停留或滑动", "Dwell or swipe")
+        }
+    }
+}

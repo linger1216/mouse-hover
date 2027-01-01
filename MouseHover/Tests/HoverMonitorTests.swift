@@ -237,6 +237,48 @@ final class HoverMonitorTests: XCTestCase {
         XCTAssertTrue(store.enabled)
     }
 
+    func testFlickTriggersInFlickMode() {
+        store.triggerMode = .flick
+        resolver.set { [unowned self] _ in self.fileResolution() }
+        postMove(to: CGPoint(x: 100, y: 10))
+        postMove(to: CGPoint(x: 140, y: 10))
+        postMove(to: CGPoint(x: 95, y: 10))
+        postMove(to: CGPoint(x: 140, y: 10))
+        spin(0.5)
+        XCTAssertEqual(opener.performed, [.doubleClick])
+    }
+
+    func testFlickModeDoesNotTriggerOnDwell() {
+        store.triggerMode = .flick
+        resolver.set { [unowned self] _ in self.fileResolution() }
+        postMove(to: CGPoint(x: 100, y: 10))
+        spin(0.6)
+        XCTAssertEqual(opener.performed, [])
+    }
+
+    func testDwellModeIgnoresFlick() {
+        store.triggerMode = .dwell
+        resolver.set { [unowned self] _ in self.fileResolution() }
+        postMove(to: CGPoint(x: 100, y: 10))
+        postMove(to: CGPoint(x: 140, y: 10))
+        postMove(to: CGPoint(x: 95, y: 10))
+        postMove(to: CGPoint(x: 140, y: 10))
+        spin(0.6)
+        // 停留模式不因滑动立即触发；停下后只触发一次
+        XCTAssertEqual(opener.performed, [.doubleClick])
+    }
+
+    func testBothModeFlickTriggers() {
+        store.triggerMode = .both
+        resolver.set { [unowned self] _ in self.fileResolution() }
+        postMove(to: CGPoint(x: 100, y: 10))
+        postMove(to: CGPoint(x: 140, y: 10))
+        postMove(to: CGPoint(x: 95, y: 10))
+        postMove(to: CGPoint(x: 140, y: 10))
+        spin(0.5)
+        XCTAssertEqual(opener.performed, [.doubleClick])
+    }
+
     func testAutoRepeatFiresMultipleTimesWhileStationary() {
         store.autoRepeatIntervalMs = 200
         let target = HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "toolbar:返回", autoRepeat: true)

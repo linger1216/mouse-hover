@@ -14,6 +14,7 @@ final class SettingsStore {
         static let triggerModifiers = "triggerModifiers"
         static let strictTriggerModifiers = "strictTriggerModifiers"
         static let hoverDelayMs = "hoverDelayMs"
+        static let triggerMode = "triggerMode"
         static let hotkeyKeyCode = "hotkeyKeyCode"
         static let hotkeyModifiers = "hotkeyModifiers"
         static let autoRepeatIntervalMs = "autoRepeatIntervalMs"
@@ -75,6 +76,15 @@ final class SettingsStore {
             }
             guard !isLoading, hoverDelayMs != oldValue else { return }
             defaults.set(hoverDelayMs, forKey: Key.hoverDelayMs)
+            notifyChange()
+        }
+    }
+
+    /// 触发方式：停留 / 快速左右滑动 / 两者皆可。
+    var triggerMode: HoverTriggerMode {
+        didSet {
+            guard !isLoading, triggerMode != oldValue else { return }
+            defaults.set(triggerMode.rawValue, forKey: Key.triggerMode)
             notifyChange()
         }
     }
@@ -295,6 +305,8 @@ final class SettingsStore {
             hotkeyModifiers = []
         }
 
+        triggerMode = defaults.string(forKey: Key.triggerMode).flatMap(HoverTriggerMode.init) ?? .dwell
+
         if let value = defaults.object(forKey: Key.autoRepeatIntervalMs) as? Int {
             autoRepeatIntervalMs = min(
                 max(value, Self.minAutoRepeatIntervalMs),
@@ -412,6 +424,7 @@ final class SettingsStore {
         var strictTriggerModifiers: Bool
         var hotkeyKeyCode: Int?
         var hotkeyModifiers: UInt64?
+        var triggerMode: HoverTriggerMode?
         var hoverDelayMs: Int
         var autoRepeatIntervalMs: Int
         var effectiveBundleIDs: [String]
@@ -438,6 +451,7 @@ final class SettingsStore {
             strictTriggerModifiers: strictTriggerModifiers,
             hotkeyKeyCode: hotkeyKeyCode,
             hotkeyModifiers: hotkeyModifiers.rawValue,
+            triggerMode: triggerMode,
             hoverDelayMs: hoverDelayMs,
             autoRepeatIntervalMs: autoRepeatIntervalMs,
             effectiveBundleIDs: effectiveBundleIDs,
@@ -473,6 +487,7 @@ final class SettingsStore {
             strictTriggerModifiers: false,
             hotkeyKeyCode: -1,
             hotkeyModifiers: 0,
+            triggerMode: .dwell,
             hoverDelayMs: Self.defaultHoverDelayMs,
             autoRepeatIntervalMs: Self.defaultAutoRepeatIntervalMs,
             effectiveBundleIDs: ["com.apple.finder"],
@@ -503,6 +518,7 @@ final class SettingsStore {
             hotkeyKeyCode = -1
         }
         hotkeyModifiers = ModifierSet(rawValue: exported.hotkeyModifiers ?? 0).intersection(.supported)
+        triggerMode = exported.triggerMode ?? .dwell
         hoverDelayMs = exported.hoverDelayMs
         autoRepeatIntervalMs = exported.autoRepeatIntervalMs
         effectiveBundleIDs = Self.normalizeBundleIDs(exported.effectiveBundleIDs)

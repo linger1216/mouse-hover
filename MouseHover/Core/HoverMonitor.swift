@@ -13,6 +13,8 @@ final class HoverMonitor {
     private static let movementThreshold: CGFloat = 1.5
     private static let activationGraceInterval: TimeInterval = 0.5
     private static let activationContinuationDelay: TimeInterval = 0.18
+    private static let flickWindow: TimeInterval = 0.7
+    private static let flickMinSegment: CGFloat = 12
 
     private let store: SettingsStore
     private let resolver: HoverTargetResolving
@@ -45,6 +47,9 @@ final class HoverMonitor {
     private var repeatGeneration = 0
     private var repeatTarget: HoverTarget?
     private var repeatPoint: CGPoint = .zero
+    private var flickRuns: [(sign: Int, distance: CGFloat, start: TimeInterval)] = []
+    private var lastFlickX: CGFloat?
+    private var lastFlickFireTime: TimeInterval = -.infinity
 
     private struct ResolveCache {
         let point: CGPoint
@@ -54,7 +59,7 @@ final class HoverMonitor {
     private var lastResolve: ResolveCache?
     private var resolveGeneration = 0
     private var resolveInFlight = false
-    private var queuedResolve: (point: CGPoint, time: TimeInterval, generation: Int)?
+    private var queuedResolve: (point: CGPoint, time: TimeInterval, generation: Int, flick: Bool)?
     private var resolveThrottleWork: DispatchWorkItem?
     private var lastAXDispatchTime: TimeInterval = 0
 
@@ -222,7 +227,13 @@ final class HoverMonitor {
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
-        case .mouseMoved, .scrollWheel:
+        case .mouseMoved:
+            let isFlick = trackFlick(x: event.location.x, now: now)
+            handleMouseMotion(at: event.location, now: now)
+            if isFlick {
+                handleFlick(at: event.location, now: now)
+            }
+        case .scrollWheel:
             handleMouseMotion(at: event.location, now: now)
         case .leftMouseDown, .leftMouseDragged:
             cancelSettle()
@@ -266,6 +277,65 @@ final class HoverMonitor {
             store.enabled = true
         }
         onStateChange?()
+    }
+
+    // MARK: - 快速左右滑动触发
+
+    /// 记录水平移动，检测到“右→左→右 / 左→右→左”的快速往返手势。
+    private func trackFlick(x: CGFloat, now: TimeInterval) -> Bool {
+        defer { lastFlickX = x }
+        guard let lastX = lastFlickX else {
+            flickRuns.removeAll()
+            return false
+        }
+        let dx = x - lastX
+        guard abs(dx) > 0.5 else { return false }
+        let sign = dx > 0 ? 1 : -1
+        if let last = flickRuns.last, last.sign == sign {
+            flickRuns[flickRuns.count - 1].distance += abs(dx)
+            flickRuns[flickRuns.count - 1].start = now
+        } else {
+            flickRuns.append((sign: sign, distance: abs(dx), start: now))
+        }
+        if flickRuns.count > 4 { flickRuns.removeFirst() }
+        guard flickRuns.count >= 3 else { return false }
+        let recent = Array(flickRuns.suffix(3))
+        guard recent[0].sign != recent[1].sign, recent[1].sign != recent[2].sign else { return false }
+        guard recent.allSatisfy({ $0.distance >= Self.flickMinSegment }) else { return false }
+        guard now - recent[0].start <= Self.flickWindow else { return false }
+        flickRuns.removeAll()
+        return true
+    }
+
+    private func handleFlick(at point: CGPoint, now: TimeInterval) {
+        guard store.triggerMode == .flick || store.triggerMode == .both else { return }
+        cancelSettle()
+        if let action = machine.resetPending() {
+            apply(action)
+        }
+        resolveGeneration += 1
+        queuedResolve = (point, now, resolveGeneration, true)
+        scheduleResolveIfIdle()
+    }
+
+    private func applyFlickResolved(_ resolution: HoverResolution, now: TimeInterval) {
+        guard now - lastFlickFireTime >= 1.0 else { return }
+        guard let bundleID = resolution.bundleID, store.isAppEffective(bundleID),
+              let target = resolution.target, passesFilter(target) else { return }
+        let flags = flagsProvider()
+        guard TriggerKeyMatcher.isSatisfied(
+            required: store.triggerModifiers,
+            flags: flags,
+            strict: store.strictTriggerModifiers
+        ) else { return }
+        lastFlickFireTime = now
+        let point = mouseLocationProvider()
+        if target.kind == .inactiveWindow {
+            opener.perform(plan: .activateWindow, at: point)
+            return
+        }
+        let plan = ActionPlanner.plan(target: target, actions: store.targetActions)
+        opener.perform(plan: plan, at: point)
     }
 
     /// 鼠标滑动期间不做判断：立即取消待触发，停稳 settleInterval 后才评估当前位置。
@@ -345,7 +415,7 @@ final class HoverMonitor {
         }
 
         resolveGeneration += 1
-        queuedResolve = (point, now, resolveGeneration)
+        queuedResolve = (point, now, resolveGeneration, false)
         scheduleResolveIfIdle()
     }
 
@@ -382,7 +452,11 @@ final class HoverMonitor {
                 if request.generation == self.resolveGeneration {
                     let now = Self.uptime()
                     self.lastResolve = ResolveCache(point: request.point, time: now, resolution: resolution)
-                    self.applyResolved(resolution, now: now)
+                    if request.flick {
+                        self.applyFlickResolved(resolution, now: now)
+                    } else {
+                        self.applyResolved(resolution, now: now)
+                    }
                 }
                 self.scheduleResolveIfIdle()
             }
@@ -461,6 +535,8 @@ final class HoverMonitor {
         switch action {
         case let .schedule(deadline, _):
             cancelTimer()
+            // 仅滑动触发模式：不执行停留触发
+            if store.triggerMode == .flick { return }
             let now = Self.uptime()
             timerGeneration += 1
             let generation = timerGeneration
