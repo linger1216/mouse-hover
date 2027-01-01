@@ -168,4 +168,35 @@ final class HoverStateMachineTests: XCTestCase {
         XCTAssertEqual(machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 100.5)), [])
         XCTAssertNil(machine.timerFired(at: 101.5))
     }
+
+    func testPerTargetDelays() {
+        var machine = HoverStateMachine(config: .init(hoverDelay: 0.3, cooldown: 1.0, fileDelay: 0.5, folderDelay: nil, otherDelay: 0.8))
+        XCTAssertEqual(
+            machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 10)),
+            [.schedule(deadline: 10.5, target: file)]
+        )
+        XCTAssertEqual(
+            machine.handle(.mouseOnTarget(folder, modifiersSatisfied: true, now: 11)),
+            [.schedule(deadline: 11.3, target: folder)]
+        )
+        XCTAssertEqual(
+            machine.handle(.mouseOnTarget(HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "o"), modifiersSatisfied: true, now: 12)),
+            [.schedule(deadline: 12.8, target: HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "o"))]
+        )
+    }
+
+    func testSafeModeExtraDelayOnlyForOther() {
+        var machine = HoverStateMachine(config: .init(hoverDelay: 0.2, cooldown: 1.0, safeModeExtraDelay: 0.3))
+        let other = HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "o")
+        XCTAssertEqual(
+            machine.handle(.mouseOnTarget(file, modifiersSatisfied: true, now: 10)),
+            [.schedule(deadline: 10.2, target: file)]
+        )
+        XCTAssertEqual(
+            machine.handle(.mouseOnTarget(other, modifiersSatisfied: true, now: 11)),
+            [.schedule(deadline: 11.5, target: other)]
+        )
+        XCTAssertNil(machine.timerFired(at: 11.35))
+        XCTAssertEqual(machine.timerFired(at: 11.5), .fire(other))
+    }
 }

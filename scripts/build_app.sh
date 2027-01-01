@@ -78,11 +78,15 @@ BUILD_NUMBER="${MOUSEHOVER_BUILD_NUMBER:-$(date +%Y%m%d.%H%M)}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
 
-if ! security find-certificate -c "$SIGN_IDENTITY" "$KEYCHAIN" >/dev/null 2>&1; then
+identity_available() {
+    security find-identity -p codesigning 2>/dev/null | grep -Fq "$SIGN_IDENTITY"
+}
+
+if ! identity_available && [ "$SIGN_IDENTITY" = "MouseHover Local Signing" ]; then
     "$SCRIPT_DIR/setup_signing_identity.sh" "$SIGN_IDENTITY" || true
 fi
 
-if security find-identity -p codesigning 2>/dev/null | grep -Fq "$SIGN_IDENTITY"; then
+if identity_available; then
     if [[ "$SIGN_IDENTITY" == "Developer ID Application"* ]]; then
         codesign --force --sign "$SIGN_IDENTITY" --identifier com.mousehover.app \
             --options runtime --timestamp "$APP"

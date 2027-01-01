@@ -32,8 +32,27 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Import signing identity
+        if: ${{ secrets.MOUSEHOVER_P12_BASE64 != '' }}
+        env:
+          P12_BASE64: ${{ secrets.MOUSEHOVER_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MOUSEHOVER_P12_PASSWORD }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          printf '%s' "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/identity.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/identity.p12" -k "$KEYCHAIN_PATH" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+          echo "MOUSEHOVER_SIGN_IDENTITY=MouseHover Local Signing" >> "$GITHUB_ENV"
+
       - name: Build DMG
         if: steps.existing.outputs.exists != 'true'
+        env:
+          MOUSEHOVER_SKIP_INSTALL: "1"
         run: |
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
@@ -43,6 +62,20 @@ jobs:
           ./scripts/package_dmg.sh "$VERSION"
           MOUSEHOVER_ARCH=arm64 ./scripts/package_dmg.sh "$VERSION"
           MOUSEHOVER_ARCH=x86_64 ./scripts/package_dmg.sh "$VERSION"
+
+          check_dmg() {
+            local dmg="$1" expect="$2" mnt archs
+            mnt="$(mktemp -d)"
+            hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt" >/dev/null
+            archs="$(lipo -archs "$mnt/MouseHover.app/Contents/MacOS/MouseHover")"
+            hdiutil detach "$mnt" >/dev/null
+            echo "$dmg -> $archs"
+            echo "$archs" | grep -q "$expect"
+          }
+          check_dmg "build/MouseHover-${VERSION}.dmg" arm64
+          check_dmg "build/MouseHover-${VERSION}.dmg" x86_64
+          check_dmg "build/MouseHover-${VERSION}-arm64.dmg" arm64
+          check_dmg "build/MouseHover-${VERSION}-x86_64.dmg" x86_64
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/') && steps.existing.outputs.exists != 'true'

@@ -91,10 +91,18 @@ final class HoverMonitorTests: XCTestCase {
         super.tearDown()
     }
 
-    private func fileResolution(bundleID: String = "com.test.app") -> HoverResolution {
+    private func fileResolution(bundleID: String = "com.test.app", path: String = "/tmp") -> HoverResolution {
         HoverResolution(
-            target: HoverTarget(path: "/tmp", isDirectory: false),
+            target: HoverTarget(path: path, isDirectory: false),
             bundleID: bundleID,
+            isInactiveWindow: false
+        )
+    }
+
+    private func otherResolution(id: String = "other:button") -> HoverResolution {
+        HoverResolution(
+            target: HoverTarget(path: "", isDirectory: false, kind: .other, identifier: id),
+            bundleID: "com.test.app",
             isInactiveWindow: false
         )
     }
@@ -277,6 +285,94 @@ final class HoverMonitorTests: XCTestCase {
         postMove(to: CGPoint(x: 140, y: 10))
         spin(0.5)
         XCTAssertEqual(opener.performed, [.doubleClick])
+    }
+
+    func testPerTargetHoverDelay() {
+        store.hoverDelayMs = 100
+        store.fileHoverDelayMs = 500
+        resolver.set { [unowned self] _ in self.fileResolution() }
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(0.4)
+        XCTAssertEqual(opener.performed, [])
+        spin(0.4)
+        XCTAssertEqual(opener.performed, [.doubleClick])
+    }
+
+    func testSafeModeAddsExtraDelayForOtherElements() {
+        store.hoverDelayMs = 100
+        store.safeMode = true
+        resolver.set { [unowned self] _ in self.otherResolution(id: "other:a") }
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(0.3)
+        XCTAssertEqual(opener.performed, [])
+        spin(0.4)
+        XCTAssertEqual(opener.performed, [.singleClick])
+
+        store.safeMode = false
+        resolver.set { [unowned self] _ in self.otherResolution(id: "other:b") }
+        postMove(to: CGPoint(x: 40, y: 10))
+        spin(0.35)
+        XCTAssertEqual(opener.performed, [.singleClick, .singleClick])
+    }
+
+    func testFlickDoesNotRefireSameTargetUntilChanged() {
+        store.triggerMode = .flick
+        resolver.set { [unowned self] _ in self.fileResolution(path: "/tmp") }
+        let flickMoves: [CGPoint] = [
+            CGPoint(x: 100, y: 10), CGPoint(x: 140, y: 10),
+            CGPoint(x: 95, y: 10), CGPoint(x: 140, y: 10)
+        ]
+        flickMoves.forEach { postMove(to: $0) }
+        spin(0.5)
+        XCTAssertEqual(opener.performed.count, 1)
+
+        // 冷却时间过后，同一目标继续滑动不重复触发
+        spin(1.0)
+        flickMoves.forEach { postMove(to: $0) }
+        spin(0.4)
+        XCTAssertEqual(opener.performed.count, 1)
+
+        // 切换到不同目标后重新允许滑动触发
+        resolver.set { [unowned self] _ in self.fileResolution(path: "/Users") }
+        postMove(to: CGPoint(x: 140, y: 60))
+        spin(0.3)
+        flickMoves.forEach { postMove(to: $0) }
+        spin(0.4)
+        XCTAssertEqual(opener.performed.count, 2)
+    }
+
+    func testFeedbackNotificationOnlyWhenEnabled() {
+        var notifications = 0
+        let token = NotificationCenter.default.addObserver(forName: .mouseHoverDidFire, object: nil, queue: .main) { _ in
+            notifications += 1
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        store.feedbackEnabled = true
+        resolver.set { [unowned self] _ in self.fileResolution(path: "/tmp") }
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(0.6)
+        XCTAssertEqual(opener.performed.count, 1)
+        XCTAssertEqual(notifications, 1)
+
+        store.feedbackEnabled = false
+        resolver.set { [unowned self] _ in self.fileResolution(path: "/Users") }
+        postMove(to: CGPoint(x: 40, y: 10))
+        spin(0.6)
+        XCTAssertEqual(opener.performed.count, 2)
+        XCTAssertEqual(notifications, 1)
+    }
+
+    func testDiagnosticsRecordResolveAndFire() {
+        resolver.set { [unowned self] _ in self.fileResolution(path: "/tmp") }
+        postMove(to: CGPoint(x: 10, y: 10))
+        spin(0.6)
+        let diagnostics = monitor.diagnostics
+        XCTAssertTrue(diagnostics.lastResolveSummary.contains("file"))
+        XCTAssertTrue(diagnostics.lastResolveSummary.contains("/tmp"))
+        XCTAssertTrue(diagnostics.lastFireSummary.contains("file"))
+        XCTAssertGreaterThanOrEqual(diagnostics.lastResolveMs, 0)
+        XCTAssertGreaterThanOrEqual(diagnostics.tapDisabledCount, 0)
     }
 
     func testAutoRepeatFiresMultipleTimesWhileStationary() {

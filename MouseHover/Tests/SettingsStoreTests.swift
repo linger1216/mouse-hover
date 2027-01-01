@@ -26,6 +26,12 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.hoverDelayMs, 300)
         XCTAssertEqual(store.autoRepeatIntervalMs, 1000)
         XCTAssertEqual(store.triggerMode, .dwell)
+        XCTAssertEqual(store.fileHoverDelayMs, 0)
+        XCTAssertEqual(store.folderHoverDelayMs, 0)
+        XCTAssertEqual(store.otherHoverDelayMs, 0)
+        XCTAssertTrue(store.safeMode)
+        XCTAssertTrue(store.feedbackEnabled)
+        XCTAssertEqual(store.menuBarIcon, .cursor)
         XCTAssertTrue(store.openFiles)
         XCTAssertTrue(store.openFolders)
         XCTAssertTrue(store.openOtherElements)
@@ -54,6 +60,12 @@ final class SettingsStoreTests: XCTestCase {
         store.hoverDelayMs = 800
         store.autoRepeatIntervalMs = 1500
         store.triggerMode = .flick
+        store.fileHoverDelayMs = 450
+        store.folderHoverDelayMs = 600
+        store.otherHoverDelayMs = 700
+        store.safeMode = false
+        store.feedbackEnabled = false
+        store.menuBarIcon = .hand
         store.openFolders = true
         store.openFiles = false
         store.openOtherElements = false
@@ -78,6 +90,12 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.hoverDelayMs, 800)
         XCTAssertEqual(reloaded.autoRepeatIntervalMs, 1500)
         XCTAssertEqual(reloaded.triggerMode, .flick)
+        XCTAssertEqual(reloaded.fileHoverDelayMs, 450)
+        XCTAssertEqual(reloaded.folderHoverDelayMs, 600)
+        XCTAssertEqual(reloaded.otherHoverDelayMs, 700)
+        XCTAssertFalse(reloaded.safeMode)
+        XCTAssertFalse(reloaded.feedbackEnabled)
+        XCTAssertEqual(reloaded.menuBarIcon, .hand)
         XCTAssertTrue(reloaded.openFolders)
         XCTAssertFalse(reloaded.openFiles)
         XCTAssertFalse(reloaded.openOtherElements)
@@ -218,6 +236,10 @@ final class SettingsStoreTests: XCTestCase {
         store.setActionOverride(.rightClick, for: "com.apple.TextEdit")
         store.setHotkey(Hotkey(keyCode: 37, modifiers: [.control, .shift]))
         store.triggerMode = .both
+        store.fileHoverDelayMs = 350
+        store.safeMode = false
+        store.feedbackEnabled = false
+        store.menuBarIcon = .mouse
         store.openFiles = false
         store.openFolders = true
         store.openOtherElements = false
@@ -247,6 +269,10 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(imported.actionOverride(for: "com.apple.TextEdit"), .rightClick)
         XCTAssertEqual(imported.hotkey, Hotkey(keyCode: 37, modifiers: [.control, .shift]))
         XCTAssertEqual(imported.triggerMode, .both)
+        XCTAssertEqual(imported.fileHoverDelayMs, 350)
+        XCTAssertFalse(imported.safeMode)
+        XCTAssertFalse(imported.feedbackEnabled)
+        XCTAssertEqual(imported.menuBarIcon, .mouse)
         XCTAssertFalse(imported.openFiles)
         XCTAssertTrue(imported.openFolders)
         XCTAssertFalse(imported.openOtherElements)
@@ -267,6 +293,10 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(imported.hoverDelayMs, 300)
         XCTAssertEqual(imported.autoRepeatIntervalMs, 1000)
         XCTAssertEqual(imported.triggerMode, .dwell)
+        XCTAssertEqual(imported.fileHoverDelayMs, 0)
+        XCTAssertTrue(imported.safeMode)
+        XCTAssertTrue(imported.feedbackEnabled)
+        XCTAssertEqual(imported.menuBarIcon, .cursor)
         XCTAssertEqual(imported.effectiveBundleIDs, ["com.apple.finder"])
         XCTAssertFalse(imported.effectiveAllApps)
         XCTAssertTrue(imported.appActionOverrides.isEmpty)
@@ -308,6 +338,24 @@ final class SettingsStoreTests: XCTestCase {
 
         let reloaded = SettingsStore(defaults: defaults)
         XCTAssertEqual(reloaded.hoverDelayMs, 150)
+    }
+
+    func testOptionalPerTargetDelayClamped() {
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertEqual(store.fileHoverDelayMs, 0)
+        store.fileHoverDelayMs = 50
+        XCTAssertEqual(store.fileHoverDelayMs, 100)
+        store.folderHoverDelayMs = 5000
+        XCTAssertEqual(store.folderHoverDelayMs, 2000)
+        store.otherHoverDelayMs = 0
+        XCTAssertEqual(store.otherHoverDelayMs, 0)
+        store.otherHoverDelayMs = 650
+        XCTAssertEqual(store.otherHoverDelayMs, 650)
+
+        let reloaded = SettingsStore(defaults: defaults)
+        XCTAssertEqual(reloaded.fileHoverDelayMs, 100)
+        XCTAssertEqual(reloaded.folderHoverDelayMs, 2000)
+        XCTAssertEqual(reloaded.otherHoverDelayMs, 650)
     }
 
     func testAutoRepeatIntervalClampedToRange() {

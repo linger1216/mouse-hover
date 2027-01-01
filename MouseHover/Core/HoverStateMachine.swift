@@ -37,10 +37,36 @@ struct HoverStateMachine {
     struct Configuration: Equatable {
         var hoverDelay: TimeInterval
         var cooldown: TimeInterval
+        /// 分目标悬停延迟；为 nil 时跟随 hoverDelay。
+        var fileDelay: TimeInterval?
+        var folderDelay: TimeInterval?
+        var otherDelay: TimeInterval?
+        /// 安全模式：对其他界面元素额外增加的延迟。
+        var safeModeExtraDelay: TimeInterval
 
-        init(hoverDelay: TimeInterval = 0.3, cooldown: TimeInterval = 1.0) {
+        init(
+            hoverDelay: TimeInterval = 0.3,
+            cooldown: TimeInterval = 1.0,
+            fileDelay: TimeInterval? = nil,
+            folderDelay: TimeInterval? = nil,
+            otherDelay: TimeInterval? = nil,
+            safeModeExtraDelay: TimeInterval = 0
+        ) {
             self.hoverDelay = hoverDelay
             self.cooldown = cooldown
+            self.fileDelay = fileDelay
+            self.folderDelay = folderDelay
+            self.otherDelay = otherDelay
+            self.safeModeExtraDelay = safeModeExtraDelay
+        }
+
+        func delay(for kind: HoverTargetKind) -> TimeInterval {
+            switch kind {
+            case .file: return fileDelay ?? hoverDelay
+            case .folder: return folderDelay ?? hoverDelay
+            case .other: return (otherDelay ?? hoverDelay) + safeModeExtraDelay
+            case .inactiveWindow: return hoverDelay
+            }
         }
     }
 
@@ -94,7 +120,7 @@ struct HoverStateMachine {
               let start = timerStart,
               firedTarget != target,
               canFire(target: target, now: now),
-              now + 0.05 >= start + config.hoverDelay
+              now + 0.05 >= start + config.delay(for: target.kind)
         else { return nil }
         cooldownUntil = now + config.cooldown
         firedTarget = target
@@ -140,7 +166,7 @@ struct HoverStateMachine {
     private mutating func startTimerIfNeeded(target: HoverTarget, satisfied: Bool, now: TimeInterval) -> [Action] {
         guard satisfied, firedTarget != target, canFire(target: target, now: now) else { return [] }
         timerStart = now
-        return [.schedule(deadline: now + config.hoverDelay, target: target)]
+        return [.schedule(deadline: now + config.delay(for: target.kind), target: target)]
     }
 
     private mutating func mouseOffTarget(now: TimeInterval) -> [Action] {

@@ -175,6 +175,33 @@ final class UpdateServiceTests: XCTestCase {
         }
     }
 
+    func testDownloadUpdateWithProgressCallbackCompletes() {
+        let service = makeService()
+        let release = UpdateRelease(
+            version: "0.1.1",
+            tagName: "0.1.1",
+            assetName: "MouseHover-0.1.1.dmg",
+            assetURL: URL(string: "https://example.com/MouseHover-0.1.1.dmg")!,
+            notes: nil,
+            htmlURL: nil
+        )
+        MockURLProtocol.handler = { [self] request in
+            (httpResponse(200, url: request.url!), Data("fake-dmg-progress".utf8))
+        }
+        var downloadedURL: URL?
+        var progressValues: [Double] = []
+        service.downloadUpdate(release, progress: { progressValues.append($0) }) { result in
+            if case let .success(url) = result { downloadedURL = url }
+        }
+        spin(0.5)
+        XCTAssertTrue(downloadedURL != nil)
+        XCTAssertTrue(progressValues.allSatisfy { $0 >= 0 && $0 <= 1 })
+        if let url = downloadedURL {
+            XCTAssertEqual(try? Data(contentsOf: url), Data("fake-dmg-progress".utf8))
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     func testInstallFailsOutsideAppBundle() {
         let service = makeService(appURL: URL(fileURLWithPath: "/tmp/not-an-app"))
         var failed = false

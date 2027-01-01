@@ -14,6 +14,12 @@ final class SettingsStore {
         static let triggerModifiers = "triggerModifiers"
         static let strictTriggerModifiers = "strictTriggerModifiers"
         static let hoverDelayMs = "hoverDelayMs"
+        static let fileHoverDelayMs = "fileHoverDelayMs"
+        static let folderHoverDelayMs = "folderHoverDelayMs"
+        static let otherHoverDelayMs = "otherHoverDelayMs"
+        static let safeMode = "safeMode"
+        static let feedbackEnabled = "feedbackEnabled"
+        static let menuBarIcon = "menuBarIcon"
         static let triggerMode = "triggerMode"
         static let hotkeyKeyCode = "hotkeyKeyCode"
         static let hotkeyModifiers = "hotkeyModifiers"
@@ -76,6 +82,63 @@ final class SettingsStore {
             }
             guard !isLoading, hoverDelayMs != oldValue else { return }
             defaults.set(hoverDelayMs, forKey: Key.hoverDelayMs)
+            notifyChange()
+        }
+    }
+
+    /// 分目标悬停延迟（毫秒），0 表示跟随全局 hoverDelayMs。
+    var fileHoverDelayMs: Int {
+        didSet {
+            let clamped = Self.clampOptionalDelay(fileHoverDelayMs)
+            if clamped != fileHoverDelayMs { fileHoverDelayMs = clamped }
+            guard !isLoading, fileHoverDelayMs != oldValue else { return }
+            defaults.set(fileHoverDelayMs, forKey: Key.fileHoverDelayMs)
+            notifyChange()
+        }
+    }
+
+    var folderHoverDelayMs: Int {
+        didSet {
+            let clamped = Self.clampOptionalDelay(folderHoverDelayMs)
+            if clamped != folderHoverDelayMs { folderHoverDelayMs = clamped }
+            guard !isLoading, folderHoverDelayMs != oldValue else { return }
+            defaults.set(folderHoverDelayMs, forKey: Key.folderHoverDelayMs)
+            notifyChange()
+        }
+    }
+
+    var otherHoverDelayMs: Int {
+        didSet {
+            let clamped = Self.clampOptionalDelay(otherHoverDelayMs)
+            if clamped != otherHoverDelayMs { otherHoverDelayMs = clamped }
+            guard !isLoading, otherHoverDelayMs != oldValue else { return }
+            defaults.set(otherHoverDelayMs, forKey: Key.otherHoverDelayMs)
+            notifyChange()
+        }
+    }
+
+    /// 安全模式：按钮等界面元素额外等待 300 ms，降低误触风险。
+    var safeMode: Bool {
+        didSet {
+            guard !isLoading, safeMode != oldValue else { return }
+            defaults.set(safeMode, forKey: Key.safeMode)
+            notifyChange()
+        }
+    }
+
+    /// 触发时播放提示音并闪烁菜单栏图标。
+    var feedbackEnabled: Bool {
+        didSet {
+            guard !isLoading, feedbackEnabled != oldValue else { return }
+            defaults.set(feedbackEnabled, forKey: Key.feedbackEnabled)
+            notifyChange()
+        }
+    }
+
+    var menuBarIcon: MenuBarIcon {
+        didSet {
+            guard !isLoading, menuBarIcon != oldValue else { return }
+            defaults.set(menuBarIcon.rawValue, forKey: Key.menuBarIcon)
             notifyChange()
         }
     }
@@ -307,6 +370,13 @@ final class SettingsStore {
 
         triggerMode = defaults.string(forKey: Key.triggerMode).flatMap(HoverTriggerMode.init) ?? .dwell
 
+        fileHoverDelayMs = Self.clampOptionalDelay(defaults.object(forKey: Key.fileHoverDelayMs) as? Int ?? 0)
+        folderHoverDelayMs = Self.clampOptionalDelay(defaults.object(forKey: Key.folderHoverDelayMs) as? Int ?? 0)
+        otherHoverDelayMs = Self.clampOptionalDelay(defaults.object(forKey: Key.otherHoverDelayMs) as? Int ?? 0)
+        safeMode = defaults.object(forKey: Key.safeMode) as? Bool ?? true
+        feedbackEnabled = defaults.object(forKey: Key.feedbackEnabled) as? Bool ?? true
+        menuBarIcon = defaults.string(forKey: Key.menuBarIcon).flatMap(MenuBarIcon.init) ?? .cursor
+
         if let value = defaults.object(forKey: Key.autoRepeatIntervalMs) as? Int {
             autoRepeatIntervalMs = min(
                 max(value, Self.minAutoRepeatIntervalMs),
@@ -426,6 +496,12 @@ final class SettingsStore {
         var hotkeyModifiers: UInt64?
         var triggerMode: HoverTriggerMode?
         var hoverDelayMs: Int
+        var fileHoverDelayMs: Int?
+        var folderHoverDelayMs: Int?
+        var otherHoverDelayMs: Int?
+        var safeMode: Bool?
+        var feedbackEnabled: Bool?
+        var menuBarIcon: MenuBarIcon?
         var autoRepeatIntervalMs: Int
         var effectiveBundleIDs: [String]
         var effectiveAllApps: Bool
@@ -453,6 +529,12 @@ final class SettingsStore {
             hotkeyModifiers: hotkeyModifiers.rawValue,
             triggerMode: triggerMode,
             hoverDelayMs: hoverDelayMs,
+            fileHoverDelayMs: fileHoverDelayMs,
+            folderHoverDelayMs: folderHoverDelayMs,
+            otherHoverDelayMs: otherHoverDelayMs,
+            safeMode: safeMode,
+            feedbackEnabled: feedbackEnabled,
+            menuBarIcon: menuBarIcon,
             autoRepeatIntervalMs: autoRepeatIntervalMs,
             effectiveBundleIDs: effectiveBundleIDs,
             effectiveAllApps: effectiveAllApps,
@@ -489,6 +571,12 @@ final class SettingsStore {
             hotkeyModifiers: 0,
             triggerMode: .dwell,
             hoverDelayMs: Self.defaultHoverDelayMs,
+            fileHoverDelayMs: 0,
+            folderHoverDelayMs: 0,
+            otherHoverDelayMs: 0,
+            safeMode: true,
+            feedbackEnabled: true,
+            menuBarIcon: .cursor,
             autoRepeatIntervalMs: Self.defaultAutoRepeatIntervalMs,
             effectiveBundleIDs: ["com.apple.finder"],
             effectiveAllApps: false,
@@ -520,6 +608,12 @@ final class SettingsStore {
         hotkeyModifiers = ModifierSet(rawValue: exported.hotkeyModifiers ?? 0).intersection(.supported)
         triggerMode = exported.triggerMode ?? .dwell
         hoverDelayMs = exported.hoverDelayMs
+        fileHoverDelayMs = Self.clampOptionalDelay(exported.fileHoverDelayMs ?? 0)
+        folderHoverDelayMs = Self.clampOptionalDelay(exported.folderHoverDelayMs ?? 0)
+        otherHoverDelayMs = Self.clampOptionalDelay(exported.otherHoverDelayMs ?? 0)
+        safeMode = exported.safeMode ?? true
+        feedbackEnabled = exported.feedbackEnabled ?? true
+        menuBarIcon = exported.menuBarIcon ?? .cursor
         autoRepeatIntervalMs = exported.autoRepeatIntervalMs
         effectiveBundleIDs = Self.normalizeBundleIDs(exported.effectiveBundleIDs)
         effectiveAllApps = exported.effectiveAllApps
@@ -542,6 +636,11 @@ final class SettingsStore {
 
     private func notifyChange() {
         onChange?()
+    }
+
+    private static func clampOptionalDelay(_ value: Int) -> Int {
+        if value == 0 { return 0 }
+        return min(max(value, minHoverDelayMs), maxHoverDelayMs)
     }
 
     private static func normalizeBundleIDs(_ raw: [String]) -> [String] {

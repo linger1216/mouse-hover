@@ -63,3 +63,22 @@ enum HoverTriggerMode: String, CaseIterable, Codable {
         }
     }
 }
+
+/// 菜单栏图标样式（SF Symbols）。
+enum MenuBarIcon: String, CaseIterable, Codable {
+    case cursor = "cursorarrow.motionlines"
+    case click = "cursorarrow.click.2"
+    case hand = "hand.point.up.left"
+    case mouse = "computermouse"
+
+    var symbolName: String { rawValue }
+
+    func displayName(_ language: AppLanguage) -> String {
+        switch self {
+        case .cursor: return language.text("光标（默认）", "Cursor (default)")
+        case .click: return language.text("点击光标", "Click cursor")
+        case .hand: return language.text("手型", "Hand")
+        case .mouse: return language.text("鼠标", "Mouse")
+        }
+    }
+}

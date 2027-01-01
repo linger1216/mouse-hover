@@ -8,6 +8,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var enabledItem: NSMenuItem?
     private var pause5Item: NSMenuItem?
     private var pause30Item: NSMenuItem?
+    private var pauseCustomItem: NSMenuItem?
     private var resumeItem: NSMenuItem?
     private var updateItem: NSMenuItem?
     private var activateWindowItem: NSMenuItem?
@@ -16,11 +17,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var customDelayItem: NSMenuItem?
     private var permissionItem: NSMenuItem?
     private var tapStatusItem: NSMenuItem?
+    private var diagnosticsItem: NSMenuItem?
     private var settingsItem: NSMenuItem?
     private var quitItem: NSMenuItem?
     private var settingsWindow: NSWindow?
     private var settingsController: SettingsViewController?
     private var updateObserver: NSObjectProtocol?
+    private var fireObserver: NSObjectProtocol?
+    private var flashWork: DispatchWorkItem?
+    private var flashGeneration = 0
 
     private let presetDelays = [200, 300, 500, 800]
 
@@ -32,6 +37,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     deinit {
         if let observer = updateObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = fireObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }
@@ -60,6 +68,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         pause30.target = self
         menu.addItem(pause30)
         pause30Item = pause30
+
+        let pauseCustom = NSMenuItem(title: "", action: #selector(pauseCustomDuration), keyEquivalent: "")
+        pauseCustom.target = self
+        menu.addItem(pauseCustom)
+        pauseCustomItem = pauseCustom
 
         let resume = NSMenuItem(title: "", action: #selector(resumeMonitoring), keyEquivalent: "")
         resume.target = self
@@ -106,6 +119,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(tapStatus)
         tapStatusItem = tapStatus
 
+        let diagnostics = NSMenuItem(title: "", action: #selector(showDiagnostics), keyEquivalent: "")
+        diagnostics.target = self
+        menu.addItem(diagnostics)
+        diagnosticsItem = diagnostics
+
         menu.addItem(.separator())
 
         let settingsItem = NSMenuItem(title: "", action: #selector(showSettings), keyEquivalent: ",")
@@ -131,6 +149,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             queue: .main
         ) { [weak self] _ in
             self?.refreshMenu()
+        }
+        fireObserver = NotificationCenter.default.addObserver(
+            forName: .mouseHoverDidFire,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.flashIcon()
         }
         refreshMenu()
     }
@@ -169,10 +194,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         pause5Item?.title = lang.text("暂停 5 分钟", "Pause 5 minutes")
         pause30Item?.title = lang.text("暂停 30 分钟", "Pause 30 minutes")
+        pauseCustomItem?.title = lang.text("自定义暂停…", "Pause for…")
         resumeItem?.title = lang.text("恢复监听", "Resume")
         // 已停用时隐藏暂停/恢复项，避免出现无意义的暂停选项
         pause5Item?.isHidden = !store.enabled || paused
         pause30Item?.isHidden = !store.enabled || paused
+        pauseCustomItem?.isHidden = !store.enabled || paused
         resumeItem?.isHidden = !store.enabled || !paused
 
         if let release = UpdateService.shared.cachedRelease,
@@ -231,6 +258,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             tapStatusItem?.isEnabled = true
         }
 
+        diagnosticsItem?.title = lang.text("诊断信息…", "Diagnostics…")
         settingsItem?.title = lang.text("设置…", "Settings…")
         quitItem?.title = lang.text("退出 MouseHover", "Quit MouseHover")
 
@@ -247,7 +275,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         } else if !store.effectiveAllApps && store.effectiveBundleIDs.isEmpty {
             symbolName = "exclamationmark.circle"
         } else {
-            symbolName = "cursorarrow.motionlines"
+            symbolName = store.menuBarIcon.symbolName
         }
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: statusText)
             ?? NSImage(systemSymbolName: "cursorarrow", accessibilityDescription: statusText)
@@ -284,6 +312,83 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func pauseThirtyMinutes() {
         monitor.pause(for: 30 * 60)
         refreshMenu()
+    }
+
+    @objc private func pauseCustomDuration() {
+        let lang = store.language
+        let alert = NSAlert()
+        alert.messageText = lang.text("暂停 MouseHover", "Pause MouseHover")
+        alert.informativeText = lang.text("输入暂停分钟数（1–1440）：", "Pause duration in minutes (1–1440):")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 160, height: 24))
+        field.stringValue = "10"
+        alert.accessoryView = field
+        alert.addButton(withTitle: lang.text("确定", "OK"))
+        alert.addButton(withTitle: lang.text("取消", "Cancel"))
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let minutes = min(max(Int(field.stringValue.trimmingCharacters(in: .whitespaces)) ?? 10, 1), 1440)
+        monitor.pause(for: TimeInterval(minutes * 60))
+        refreshMenu()
+    }
+
+    @objc private func showDiagnostics() {
+        let lang = store.language
+        let d = monitor.diagnostics
+        let trusted = PermissionService.isTrusted
+        let version = UpdateService.shared.currentVersion
+        let lines: [String] = [
+            lang.text("版本：\(version)", "Version: \(version)"),
+            lang.text(
+                "辅助功能权限：\(trusted ? "已授予" : "未授予")",
+                "Accessibility permission: \(trusted ? "granted" : "not granted")"
+            ),
+            lang.text(
+                "事件监听：\(d.isEventTapRunning ? "运行中" : "未运行")",
+                "Event tap: \(d.isEventTapRunning ? "running" : "not running")"
+            ),
+            lang.text(
+                "暂停状态：\(d.isPaused ? "已暂停" : "未暂停")",
+                "Paused: \(d.isPaused ? "yes" : "no")"
+            ),
+            lang.text(
+                "事件监听被系统禁用次数：\(d.tapDisabledCount)",
+                "Event tap disabled by system: \(d.tapDisabledCount)"
+            ),
+            lang.text("最近一次界面解析：\(d.lastResolveSummary)", "Last AX resolve: \(d.lastResolveSummary)"),
+            lang.text("最近一次动作：\(d.lastFireSummary)", "Last action: \(d.lastFireSummary)"),
+            lang.text(
+                "最近错误：\(d.lastError ?? "无")",
+                "Last error: \(d.lastError ?? "none")"
+            ),
+            lang.text(
+                "触发方式：\(store.triggerMode.displayName(lang)) · 安全模式：\(store.safeMode ? "开" : "关")",
+                "Trigger mode: \(store.triggerMode.displayName(lang)) · Safe mode: \(store.safeMode ? "on" : "off")"
+            )
+        ]
+        let alert = NSAlert()
+        alert.messageText = lang.text("MouseHover 诊断信息", "MouseHover Diagnostics")
+        alert.informativeText = lines.joined(separator: "\n")
+        alert.addButton(withTitle: lang.text("好的", "OK"))
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    private func flashIcon() {
+        guard let button = statusItem?.button else { return }
+        flashGeneration += 1
+        let generation = flashGeneration
+        flashWork?.cancel()
+        if let image = NSImage(systemSymbolName: "cursorarrow.click.2", accessibilityDescription: "MouseHover") {
+            image.isTemplate = true
+            button.image = image
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.flashGeneration == generation else { return }
+            self.flashWork = nil
+            self.refreshMenu()
+        }
+        flashWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
     }
 
     @objc private func resumeMonitoring() {

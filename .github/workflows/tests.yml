@@ -25,5 +25,12 @@ jobs:
       - name: Run unit tests
         run: swift test
 
-      - name: Build release
-        run: swift build -c release
+      - name: Build release (Universal) and verify architectures
+        env:
+          MOUSEHOVER_SKIP_INSTALL: "1"
+        run: |
+          ./scripts/build_app.sh release
+          ARCHS="$(lipo -archs build/MouseHover.app/Contents/MacOS/MouseHover)"
+          echo "archs: $ARCHS"
+          echo "$ARCHS" | grep -q "arm64"
+          echo "$ARCHS" | grep -q "x86_64"

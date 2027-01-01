@@ -341,6 +341,16 @@ final class SystemTargetResolver: HoverTargetResolving {
     // MARK: - 其他界面元素
 
     private func makeOtherTarget(chain: [AXUIElement], point: CGPoint) -> HoverTarget? {
+        // 密码框 / 文本输入框：任何情况下都不触发，避免误点后输入或泄漏。
+        let insideSecure = chain.contains { element in
+            let role = stringAttribute(element, kAXRoleAttribute) ?? ""
+            let subrole = stringAttribute(element, kAXSubroleAttribute) ?? ""
+            return TargetClassification.isSecureRole(role, subrole: subrole)
+        }
+        if insideSecure {
+            return nil
+        }
+
         let identity = Self.preferredIdentityRoles.lazy.compactMap { role in
             chain.first(where: { self.stringAttribute($0, kAXRoleAttribute) == role })
         }.first ?? chain.first
@@ -350,6 +360,17 @@ final class SystemTargetResolver: HoverTargetResolving {
         }
         guard isEnabled(element) else { return nil }
         let role = stringAttribute(element, kAXRoleAttribute) ?? "AXElement"
+        let subrole = stringAttribute(element, kAXSubroleAttribute) ?? ""
+        let hasFileURL = (urlAttribute(element, "AXURL")?.isFileURL ?? false)
+            || (documentURL(from: element)?.isFileURL ?? false)
+        if TargetClassification.shouldBlockWorkflow(
+            role: role,
+            subrole: subrole,
+            hasFileURL: hasFileURL,
+            insideSecureField: insideSecure
+        ) {
+            return nil
+        }
         let label = (stringAttribute(element, "AXDescription")
             ?? stringAttribute(element, kAXTitleAttribute)
             ?? stringAttribute(element, kAXValueAttribute)
