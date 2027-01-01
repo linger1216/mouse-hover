@@ -15,6 +15,11 @@ final class HoverMonitor {
     private static let activationContinuationDelay: TimeInterval = 0.18
     private static let flickCooldown: TimeInterval = 1.0
     private static let flickCooldownNoTriggerKey: TimeInterval = 1.5
+    /// 滑动包围盒与目标控件矩形的允许外扩边距。
+    private static let flickFrameMargin: CGFloat = 6
+    /// 目标没有矩形信息时的保守上限。
+    private static let flickFallbackMaxWidth: CGFloat = 80
+    private static let flickFallbackMaxHeight: CGFloat = 12
 
     private let store: SettingsStore
     private let resolver: HoverTargetResolving
@@ -88,7 +93,7 @@ final class HoverMonitor {
     private var lastResolve: ResolveCache?
     private var resolveGeneration = 0
     private var resolveInFlight = false
-    private var queuedResolve: (point: CGPoint, time: TimeInterval, generation: Int, flick: Bool)?
+    private var queuedResolve: (point: CGPoint, time: TimeInterval, generation: Int)?
     private var resolveThrottleWork: DispatchWorkItem?
     private var lastAXDispatchTime: TimeInterval = 0
 
@@ -328,13 +333,28 @@ final class HoverMonitor {
         if let action = machine.resetPending() {
             apply(action)
         }
-        resolveGeneration += 1
-        queuedResolve = (point, now, resolveGeneration, true)
-        scheduleResolveIfIdle()
+        // 独立于 settle 解析：滑动检测后的后续鼠标移动不能取消失效本次滑动触发。
+        let bounds = flickDetector.lastGestureBounds
+        axQueue.async { [weak self] in
+            guard let self else { return }
+            let resolution = self.resolver.resolveHover(at: point)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.applyFlickResolved(resolution, bounds: bounds, now: Self.uptime())
+            }
+        }
     }
 
-    private func applyFlickResolved(_ resolution: HoverResolution, now: TimeInterval) {
+    private func applyFlickResolved(_ resolution: HoverResolution, bounds: CGRect?, now: TimeInterval) {
         guard store.enabled, !isPaused, !isLeftMouseButtonDown() else { return }
+        // 滑动必须发生在同一目标的控件范围内，避免跨多个项目误触发。
+        if let bounds {
+            if let frame = resolution.frame {
+                guard frame.insetBy(dx: -Self.flickFrameMargin, dy: -Self.flickFrameMargin).contains(bounds) else { return }
+            } else if bounds.width > Self.flickFallbackMaxWidth || bounds.height > Self.flickFallbackMaxHeight {
+                return
+            }
+        }
         let cooldown = store.triggerModifiers.isEmpty ? Self.flickCooldownNoTriggerKey : Self.flickCooldown
         guard now - lastFlickFireTime >= cooldown else { return }
         guard let bundleID = resolution.bundleID, store.isAppEffective(bundleID),
@@ -441,7 +461,7 @@ final class HoverMonitor {
         }
 
         resolveGeneration += 1
-        queuedResolve = (point, now, resolveGeneration, false)
+        queuedResolve = (point, now, resolveGeneration)
         scheduleResolveIfIdle()
     }
 
@@ -482,11 +502,7 @@ final class HoverMonitor {
                 if request.generation == self.resolveGeneration {
                     let now = Self.uptime()
                     self.lastResolve = ResolveCache(point: request.point, time: now, resolution: resolution)
-                    if request.flick {
-                        self.applyFlickResolved(resolution, now: now)
-                    } else {
-                        self.applyResolved(resolution, now: now)
-                    }
+                    self.applyResolved(resolution, now: now)
                 }
                 self.scheduleResolveIfIdle()
             }

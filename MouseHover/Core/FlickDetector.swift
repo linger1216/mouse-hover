@@ -13,14 +13,14 @@ struct FlickDetector {
         static let standard = Configuration(
             minSegment: 12,
             window: 0.7,
-            maxVerticalDrift: 24,
-            maxHorizontalSpan: 180
+            maxVerticalDrift: 16,
+            maxHorizontalSpan: 80
         )
         static let strict = Configuration(
             minSegment: 20,
-            window: 0.5,
-            maxVerticalDrift: 20,
-            maxHorizontalSpan: 140
+            window: 0.42,
+            maxVerticalDrift: 12,
+            maxHorizontalSpan: 80
         )
 
         /// 无触发键模式下使用更严格的阈值，降低误触。
@@ -35,6 +35,8 @@ struct FlickDetector {
         var start: TimeInterval
     }
 
+    /// 最近一次检测成功的手势包围盒（用于校验是否落在同一目标控件范围内）。
+    private(set) var lastGestureBounds: CGRect?
     private var config: Configuration
     private var runs: [Run] = []
     private var lastX: CGFloat?
@@ -56,6 +58,7 @@ struct FlickDetector {
     }
 
     mutating func reset() {
+        lastGestureBounds = nil
         runs.removeAll()
         lastX = nil
         lastY = nil
@@ -119,6 +122,7 @@ struct FlickDetector {
             reset()
             return false
         }
+        lastGestureBounds = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
         runs.removeAll()
         lastX = nil
         lastY = nil

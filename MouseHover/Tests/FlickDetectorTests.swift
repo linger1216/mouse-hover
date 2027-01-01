@@ -64,6 +64,24 @@ final class FlickDetectorTests: XCTestCase {
         XCTAssertEqual(detector.debugRunCount, 0)
     }
 
+    func testTighterVerticalDriftRejected() {
+        var detector = FlickDetector(config: .standard)
+        XCTAssertFalse(detector.add(x: 100, y: 0, time: 0))
+        XCTAssertFalse(detector.add(x: 130, y: 18, time: 0.05))
+        XCTAssertFalse(detector.add(x: 100, y: 20, time: 0.10))
+        XCTAssertFalse(detector.add(x: 130, y: 20, time: 0.15))
+    }
+
+    func testGestureBoundsExposedAfterDetection() {
+        var detector = FlickDetector(config: .standard)
+        XCTAssertNil(detector.lastGestureBounds)
+        _ = detector.add(x: 100, y: 10, time: 0)
+        _ = detector.add(x: 130, y: 10, time: 0.05)
+        _ = detector.add(x: 100, y: 10, time: 0.10)
+        XCTAssertTrue(detector.add(x: 130, y: 10, time: 0.15))
+        XCTAssertEqual(detector.lastGestureBounds, CGRect(x: 100, y: 10, width: 30, height: 0))
+    }
+
     func testVerticalMoveResets() {
         var detector = FlickDetector(config: .standard)
         _ = detector.add(x: 100, y: 0, time: 0)

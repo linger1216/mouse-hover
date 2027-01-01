@@ -16,7 +16,7 @@ A tiny macOS menu bar utility: hover in Finder (or other apps) and MouseHover pe
 - Hover a **file / folder** → double-click: files open in the default app; folders open in the current Finder window.
 - Hover **buttons, sidebar, path bar**, etc. → single-click.
 - Rest on Finder **Back / Forward** → repeats automatically (once per second by default).
-- Trigger mode is selectable: **Dwell** (default, fires after resting), **Quick swipe** (fires immediately when you swipe left-right over a target), or **both**.
+- Trigger mode is selectable: **Dwell** (default, fires after resting), **Quick swipe** (fires immediately when you quickly swipe left-right within the same target control; the gesture must stay inside that target), or **both**.
 - Hover an **inactive window** (optional) → brings it to front without clicking.
 - **Safety**: password fields and text inputs never trigger; Safe mode adds an extra 300 ms wait for buttons and other UI elements (on by default).
 - **Global shortcut**: press once to enable, again to disable; optional sound + menu bar icon flash on trigger.

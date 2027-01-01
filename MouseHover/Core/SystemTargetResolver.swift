@@ -10,6 +10,8 @@ struct HoverResolution {
     let target: HoverTarget?
     let bundleID: String?
     let isInactiveWindow: Bool
+    /// 目标控件在屏幕坐标中的范围（用于滑动触发校验是否在同一目标内）。
+    var frame: CGRect? = nil
 }
 
 /// 通用目标解析：通过系统级 AX 命中光标下的元素，分类为文件、文件夹、其他界面元素或未激活窗口。
@@ -71,13 +73,25 @@ final class SystemTargetResolver: HoverTargetResolving {
                 kind: .inactiveWindow,
                 identifier: identity
             )
-            return HoverResolution(target: target, bundleID: bundleID, isInactiveWindow: true)
+            return HoverResolution(
+                target: target,
+                bundleID: bundleID,
+                isInactiveWindow: true,
+                frame: frameAttribute(window)
+            )
         }
 
         let windowFrame = window.flatMap(frameAttribute) ?? chain.last.flatMap(frameAttribute)
         let isFinder = bundleID == Self.finderBundleID
-        let target = classify(chain: chain, point: point, isFinder: isFinder, windowFrame: windowFrame)
-        return HoverResolution(target: target, bundleID: bundleID, isInactiveWindow: false)
+        if let classified = classify(chain: chain, point: point, isFinder: isFinder, windowFrame: windowFrame) {
+            return HoverResolution(
+                target: classified.target,
+                bundleID: bundleID,
+                isInactiveWindow: false,
+                frame: classified.frame
+            )
+        }
+        return HoverResolution(target: nil, bundleID: bundleID, isInactiveWindow: false)
     }
 
     /// 兼容入口：忽略窗口激活状态，按前台 App 上下文返回目标。
@@ -86,14 +100,19 @@ final class SystemTargetResolver: HoverTargetResolving {
         return resolution.isInactiveWindow ? nil : resolution.target
     }
 
-    private func classify(chain: [AXUIElement], point: CGPoint, isFinder: Bool, windowFrame: CGRect?) -> HoverTarget? {
+    private struct ClassifiedTarget {
+        let target: HoverTarget
+        let frame: CGRect?
+    }
+
+    private func classify(chain: [AXUIElement], point: CGPoint, isFinder: Bool, windowFrame: CGRect?) -> ClassifiedTarget? {
         // Finder 工具栏/路径栏/边栏统一归为“其他界面元素”，由动作层执行单击/右键。
         if isFinder, isFinderChrome(chain) {
             return resolveFinderChromeTarget(chain: chain, point: point)
         }
 
-        if let target = resolveFileSystemTarget(chain: chain, point: point, windowFrame: windowFrame, isFinder: isFinder) {
-            return target
+        if let classified = resolveFileSystemTarget(chain: chain, point: point, windowFrame: windowFrame, isFinder: isFinder) {
+            return classified
         }
 
         return makeOtherTarget(chain: chain, point: point)
@@ -161,10 +180,11 @@ final class SystemTargetResolver: HoverTargetResolving {
         return false
     }
 
-    private func resolveFinderChromeTarget(chain: [AXUIElement], point: CGPoint) -> HoverTarget? {
+    private func resolveFinderChromeTarget(chain: [AXUIElement], point: CGPoint) -> ClassifiedTarget? {
         if let pathList = chain.first(where: isPathBarList) {
-            if let path = pathBarItemPath(list: pathList, at: point) {
-                return HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "pathbar:\(path)")
+            if let (path, rect) = pathBarItem(list: pathList, at: point) {
+                let target = HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "pathbar:\(path)")
+                return ClassifiedTarget(target: target, frame: rect)
             }
             return makeOtherTarget(chain: chain, point: point)
         }
@@ -173,12 +193,13 @@ final class SystemTargetResolver: HoverTargetResolving {
            let rect = frameAttribute(row)
         {
             let label = firstTextValue(in: row, depth: 0) ?? ""
-            return HoverTarget(
+            let target = HoverTarget(
                 path: "",
                 isDirectory: false,
                 kind: .other,
                 identifier: "sidebar:\(label):\(Int(rect.midY))"
             )
+            return ClassifiedTarget(target: target, frame: rect)
         }
 
         if let button = chain.first(where: { stringAttribute($0, kAXRoleAttribute) == kAXButtonRole }) {
@@ -189,13 +210,14 @@ final class SystemTargetResolver: HoverTargetResolving {
             let label = desc.lowercased()
             let isNavigationButton = Self.navigationLabels.contains(label)
             let identifier = isNavigationButton ? "toolbar:\(desc)" : "toolbar:\(desc):\(suffix)"
-            return HoverTarget(
+            let target = HoverTarget(
                 path: "",
                 isDirectory: false,
                 kind: .other,
                 identifier: identifier,
                 autoRepeat: isNavigationButton
             )
+            return ClassifiedTarget(target: target, frame: rect)
         }
         return makeOtherTarget(chain: chain, point: point)
     }
@@ -213,9 +235,10 @@ final class SystemTargetResolver: HoverTargetResolving {
         return Self.pathBarDescriptions.contains(desc)
     }
 
-    private func pathBarItemPath(list: AXUIElement, at point: CGPoint) -> String? {
+    private func pathBarItem(list: AXUIElement, at point: CGPoint) -> (path: String, frame: CGRect)? {
         guard let children = childrenAttribute(list) else { return nil }
         var bestPath: String?
+        var bestRect: CGRect?
         var bestDistance = CGFloat.greatestFiniteMagnitude
         for child in children {
             guard let url = urlAttribute(child, "AXURL"),
@@ -226,10 +249,11 @@ final class SystemTargetResolver: HoverTargetResolving {
             if distance < bestDistance {
                 bestDistance = distance
                 bestPath = path
+                bestRect = rect
             }
         }
-        guard let path = bestPath, bestDistance <= 12 else { return nil }
-        return path
+        guard let path = bestPath, let rect = bestRect, bestDistance <= 12 else { return nil }
+        return (path, rect)
     }
 
     private func isSidebarOutline(_ element: AXUIElement) -> Bool {
@@ -257,7 +281,7 @@ final class SystemTargetResolver: HoverTargetResolving {
         point: CGPoint,
         windowFrame: CGRect?,
         isFinder: Bool
-    ) -> HoverTarget? {
+    ) -> ClassifiedTarget? {
         for element in chain {
             let role = stringAttribute(element, kAXRoleAttribute) ?? ""
             if role == kAXWindowRole || role == kAXApplicationRole || role == "AXScrollArea" {
@@ -275,14 +299,34 @@ final class SystemTargetResolver: HoverTargetResolving {
             }
             guard let url = urlAttribute(element, "AXURL") ?? documentURL(from: element) else { continue }
             if let target = makeContentTarget(from: url) {
-                return target
+                return ClassifiedTarget(target: target, frame: contentFrame(element: element, chain: chain, isFinder: isFinder))
             }
         }
         // Finder 列表/分栏视图：命中行的空白区域或其他列时，AXURL 在行的子元素上。
         if isFinder, let row = chain.first(where: { stringAttribute($0, kAXRoleAttribute) == kAXRowRole }) {
-            return contentTargetInFinderRow(row)
+            if let target = contentTargetInFinderRow(row) {
+                return ClassifiedTarget(target: target, frame: frameAttribute(row))
+            }
         }
         return nil
+    }
+
+    /// 文件/文件夹作为“同一目标”的矩形范围：
+    /// Finder 列表视图优先用整行（AXRow），图标视图用图标本身。
+    private func contentFrame(element: AXUIElement, chain: [AXUIElement], isFinder: Bool) -> CGRect? {
+        if isFinder {
+            if let row = chain.first(where: { stringAttribute($0, kAXRoleAttribute) == kAXRowRole }),
+               let rect = frameAttribute(row)
+            {
+                return rect
+            }
+            if let cell = chain.first(where: { stringAttribute($0, kAXRoleAttribute) == kAXCellRole }),
+               let rect = frameAttribute(cell)
+            {
+                return rect
+            }
+        }
+        return frameAttribute(element)
     }
 
     private func contentTargetInFinderRow(_ row: AXUIElement) -> HoverTarget? {
@@ -340,7 +384,7 @@ final class SystemTargetResolver: HoverTargetResolving {
 
     // MARK: - 其他界面元素
 
-    private func makeOtherTarget(chain: [AXUIElement], point: CGPoint) -> HoverTarget? {
+    private func makeOtherTarget(chain: [AXUIElement], point: CGPoint) -> ClassifiedTarget? {
         // 密码框 / 文本输入框：任何情况下都不触发，避免误点后输入或泄漏。
         let insideSecure = chain.contains { element in
             let role = stringAttribute(element, kAXRoleAttribute) ?? ""
@@ -356,7 +400,8 @@ final class SystemTargetResolver: HoverTargetResolving {
         }.first ?? chain.first
 
         guard let element = identity else {
-            return HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "other:\(Int(point.x)),\(Int(point.y))")
+            let fallback = HoverTarget(path: "", isDirectory: false, kind: .other, identifier: "other:\(Int(point.x)),\(Int(point.y))")
+            return ClassifiedTarget(target: fallback, frame: nil)
         }
         guard isEnabled(element) else { return nil }
         let role = stringAttribute(element, kAXRoleAttribute) ?? "AXElement"
@@ -378,12 +423,13 @@ final class SystemTargetResolver: HoverTargetResolving {
         let rect = frameAttribute(element)
         let suffix = rect.map { "\(Int($0.midX)),\(Int($0.midY))" } ?? "\(Int(point.x)),\(Int(point.y))"
         let truncated = String(label.prefix(48))
-        return HoverTarget(
+        let target = HoverTarget(
             path: "",
             isDirectory: false,
             kind: .other,
             identifier: "other:\(role):\(truncated):\(suffix)"
         )
+        return ClassifiedTarget(target: target, frame: rect)
     }
 
     // MARK: - AX 属性读取

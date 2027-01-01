@@ -91,11 +91,12 @@ final class HoverMonitorTests: XCTestCase {
         super.tearDown()
     }
 
-    private func fileResolution(bundleID: String = "com.test.app", path: String = "/tmp") -> HoverResolution {
+    private func fileResolution(bundleID: String = "com.test.app", path: String = "/tmp", frame: CGRect? = nil) -> HoverResolution {
         HoverResolution(
             target: HoverTarget(path: path, isDirectory: false),
             bundleID: bundleID,
-            isInactiveWindow: false
+            isInactiveWindow: false,
+            frame: frame
         )
     }
 
@@ -313,6 +314,43 @@ final class HoverMonitorTests: XCTestCase {
         postMove(to: CGPoint(x: 40, y: 10))
         spin(0.35)
         XCTAssertEqual(opener.performed, [.singleClick, .singleClick])
+    }
+
+    func testFlickMustStayWithinTargetFrame() {
+        store.triggerMode = .flick
+        // 目标宽度 20pt，滑动跨度 45pt 超出（含 6pt 边距）→ 不触发
+        resolver.set { [unowned self] _ in
+            self.fileResolution(path: "/tmp", frame: CGRect(x: 100, y: 0, width: 20, height: 20))
+        }
+        let moves: [CGPoint] = [
+            CGPoint(x: 100, y: 10), CGPoint(x: 140, y: 10),
+            CGPoint(x: 95, y: 10), CGPoint(x: 140, y: 10)
+        ]
+        moves.forEach { postMove(to: $0) }
+        spin(0.5)
+        XCTAssertEqual(opener.performed, [])
+
+        // 目标足够宽（文件夹图标 64x64）→ 同一目标内滑动触发
+        resolver.set { [unowned self] _ in
+            self.fileResolution(path: "/tmp", frame: CGRect(x: 95, y: 0, width: 64, height: 64))
+        }
+        moves.forEach { postMove(to: $0) }
+        spin(0.5)
+        XCTAssertEqual(opener.performed, [.doubleClick])
+    }
+
+    func testFlickSurvivesSubsequentMouseMove() {
+        store.triggerMode = .flick
+        resolver.set { [unowned self] _ in
+            self.fileResolution(path: "/tmp", frame: CGRect(x: 0, y: -20, width: 300, height: 60))
+        }
+        postMove(to: CGPoint(x: 100, y: 10))
+        postMove(to: CGPoint(x: 140, y: 10))
+        postMove(to: CGPoint(x: 95, y: 10))
+        postMove(to: CGPoint(x: 140, y: 10))
+        postMove(to: CGPoint(x: 145, y: 10))
+        spin(0.5)
+        XCTAssertEqual(opener.performed, [.doubleClick])
     }
 
     func testFlickDoesNotRefireSameTargetUntilChanged() {
