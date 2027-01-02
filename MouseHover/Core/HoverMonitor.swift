@@ -820,7 +820,6 @@ final class HoverMonitor {
     private func emitFeedback() {
         guard store.feedbackEnabled else { return }
         NotificationCenter.default.post(name: .mouseHoverDidFire, object: nil)
-        FeedbackService.shared.play()
         cursorFeedback(mouseLocationProvider())
     }
 

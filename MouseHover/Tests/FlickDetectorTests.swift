@@ -22,12 +22,20 @@ final class FlickDetectorTests: XCTestCase {
         XCTAssertFalse(detector.add(x: 108, y: 10, time: 0.15))
     }
 
-    func testSlowFlickExceedsWindow() {
+    func testSlightlySlowFlickStillTriggers() {
         var detector = FlickDetector(config: .standard)
         XCTAssertFalse(detector.add(x: 100, y: 10, time: 0))
-        XCTAssertFalse(detector.add(x: 140, y: 10, time: 0.4))
-        XCTAssertFalse(detector.add(x: 95, y: 10, time: 0.8))
-        XCTAssertFalse(detector.add(x: 140, y: 10, time: 1.2))
+        XCTAssertFalse(detector.add(x: 140, y: 10, time: 0.5))
+        XCTAssertFalse(detector.add(x: 95, y: 10, time: 1.0))
+        XCTAssertTrue(detector.add(x: 140, y: 10, time: 1.4))
+    }
+
+    func testVerySlowFlickExceedsWindow() {
+        var detector = FlickDetector(config: .standard)
+        XCTAssertFalse(detector.add(x: 100, y: 10, time: 0))
+        XCTAssertFalse(detector.add(x: 140, y: 10, time: 0.7))
+        XCTAssertFalse(detector.add(x: 95, y: 10, time: 1.6))
+        XCTAssertFalse(detector.add(x: 140, y: 10, time: 2.4))
     }
 
     func testLargeVerticalDriftRejected() {

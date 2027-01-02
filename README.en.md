@@ -19,7 +19,7 @@ A tiny macOS menu bar utility: hover in Finder (or other apps) and MouseHover pe
 - Trigger mode is selectable: **Dwell** (default, fires after resting), **Quick swipe** (fires immediately when you quickly wiggle left-right on the same target: gesture start and end must be on the same control and vertical drift must stay within one row; wide horizontal swipes work in list view), or **both**.
 - Hover an **inactive window** (optional) → brings it to front without clicking.
 - **Safety**: password fields and text inputs never trigger; Safe mode adds an extra 300 ms wait for buttons and other UI elements (on by default).
-- **Global shortcut**: press once to enable, again to disable; optional sound + cursor ripple animation on trigger (menu bar icon stays unchanged).
+- **Global shortcut**: press once to enable, again to disable; a cursor ripple animation shows on trigger (no sound; menu bar icon stays unchanged).
 - Everything is configurable in Settings: trigger key, hover delay (can differ for files / folders / other elements), actions, apps, menu bar icon, language, etc.
 - The menu bar offers pause for 5/30 minutes or a custom duration and a diagnostics panel; a short What's New dialog appears after updates.
 
@@ -50,7 +50,7 @@ On first launch, enable MouseHover in **System Settings → Privacy & Security �
 | Hover delay | `300 ms` (ignored while sliding; per-target overrides available) |
 | Trigger mode | Dwell (quick swipe available) |
 | Safe mode | On (+300 ms for other UI elements) |
-| Trigger feedback | On (sound + cursor ripple, can be disabled) |
+| Trigger feedback | On (cursor ripple, can be disabled, silent) |
 | Effective apps | Finder |
 | Files / folders | Double-click |
 | Other UI elements | Single-click |

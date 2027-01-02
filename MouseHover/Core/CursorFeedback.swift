@@ -1,6 +1,10 @@
 import AppKit
 import QuartzCore
 
+extension Notification.Name {
+    static let mouseHoverDidFire = Notification.Name("MouseHoverDidFire")
+}
+
 /// 触发瞬间在鼠标位置显示短暂的涟漪动画（不改变菜单栏图标）。
 final class CursorFeedback {
     static let shared = CursorFeedback()

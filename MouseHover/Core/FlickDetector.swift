@@ -19,13 +19,13 @@ struct FlickDetector {
 
         static let standard = Configuration(
             minSegment: 12,
-            window: 0.7,
+            window: 1.2,
             maxVerticalDrift: 24,
             maxHorizontalSpan: 600
         )
         static let strict = Configuration(
             minSegment: 20,
-            window: 0.42,
+            window: 0.9,
             maxVerticalDrift: 20,
             maxHorizontalSpan: 600
         )
