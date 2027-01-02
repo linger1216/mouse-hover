@@ -126,7 +126,7 @@ final class SettingsStore {
         }
     }
 
-    /// 触发时播放提示音并闪烁菜单栏图标。
+    /// 触发时在鼠标处显示涟漪动画。
     var feedbackEnabled: Bool {
         didSet {
             guard !isLoading, feedbackEnabled != oldValue else { return }
