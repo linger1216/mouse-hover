@@ -1,8 +1,15 @@
 import CoreGraphics
 import Foundation
 
-/// 纯逻辑的“快速左右滑动”手势检测：在短时间内连续 3 次交替方向的水平移动，
-/// 且整体保持在同一目标附近（垂直漂移和水平跨度受限）。
+/// 一次“快速左右滑动”手势的描述：起止点与包围盒。
+struct FlickGesture: Equatable {
+    let start: CGPoint
+    let end: CGPoint
+    let bounds: CGRect
+}
+
+/// 纯逻辑的“快速左右滑动”手势检测：在短时间内连续 3 次交替方向的水平移动。
+/// 是否落在同一目标上由调用方结合目标控件矩形判断，这里只做宽松的预筛。
 struct FlickDetector {
     struct Configuration: Equatable {
         var minSegment: CGFloat
@@ -13,14 +20,14 @@ struct FlickDetector {
         static let standard = Configuration(
             minSegment: 12,
             window: 0.7,
-            maxVerticalDrift: 16,
-            maxHorizontalSpan: 80
+            maxVerticalDrift: 24,
+            maxHorizontalSpan: 600
         )
         static let strict = Configuration(
             minSegment: 20,
             window: 0.42,
-            maxVerticalDrift: 12,
-            maxHorizontalSpan: 80
+            maxVerticalDrift: 20,
+            maxHorizontalSpan: 600
         )
 
         /// 无触发键模式下使用更严格的阈值，降低误触。
@@ -35,13 +42,13 @@ struct FlickDetector {
         var start: TimeInterval
     }
 
-    /// 最近一次检测成功的手势包围盒（用于校验是否落在同一目标控件范围内）。
-    private(set) var lastGestureBounds: CGRect?
+    /// 最近一次检测成功的手势（用于校验是否落在同一目标控件上）。
+    private(set) var lastGesture: FlickGesture?
     private var config: Configuration
     private var runs: [Run] = []
     private var lastX: CGFloat?
     private var lastY: CGFloat?
-    /// 最近一段连续水平移动的垂直范围与水平范围（跨 3 段累计）。
+    private var gestureStart = CGPoint.zero
     private var minY: CGFloat = 0
     private var maxY: CGFloat = 0
     private var minX: CGFloat = 0
@@ -58,7 +65,7 @@ struct FlickDetector {
     }
 
     mutating func reset() {
-        lastGestureBounds = nil
+        lastGesture = nil
         runs.removeAll()
         lastX = nil
         lastY = nil
@@ -94,21 +101,22 @@ struct FlickDetector {
             runs.append(Run(sign: sign, distance: abs(dx), start: time))
         }
         if runs.count > 4 { runs.removeFirst() }
-        guard runs.count == 1 else {
+        if runs.count == 1 {
+            gestureStart = CGPoint(x: lx, y: ly)
+            minX = min(lx, x)
+            maxX = max(lx, x)
+            minY = min(ly, y)
+            maxY = max(ly, y)
+        } else {
             minX = min(minX, x)
             maxX = max(maxX, x)
             minY = min(minY, y)
             maxY = max(maxY, y)
-            return check(now: time)
         }
-        minX = min(lx, x)
-        maxX = max(lx, x)
-        minY = min(ly, y)
-        maxY = max(ly, y)
-        return check(now: time)
+        return check(now: time, end: CGPoint(x: x, y: y))
     }
 
-    private mutating func check(now: TimeInterval) -> Bool {
+    private mutating func check(now: TimeInterval, end: CGPoint) -> Bool {
         guard runs.count >= 3 else { return false }
         let recent = Array(runs.suffix(3))
         guard recent[0].sign != recent[1].sign, recent[1].sign != recent[2].sign else { return false }
@@ -122,10 +130,12 @@ struct FlickDetector {
             reset()
             return false
         }
-        lastGestureBounds = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        lastGesture = FlickGesture(
+            start: gestureStart,
+            end: end,
+            bounds: CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        )
         runs.removeAll()
-        lastX = nil
-        lastY = nil
         return true
     }
 }

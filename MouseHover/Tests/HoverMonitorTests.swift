@@ -339,6 +339,33 @@ final class HoverMonitorTests: XCTestCase {
         XCTAssertEqual(opener.performed, [.doubleClick])
     }
 
+    func testWideSwipeWithinListRowTriggers() {
+        store.triggerMode = .flick
+        resolver.set { [unowned self] _ in
+            self.fileResolution(path: "/tmp", frame: CGRect(x: 251, y: 165, width: 749, height: 20))
+        }
+        // 列表行高只有 20pt，水平滑动 160pt 仍应触发
+        postMove(to: CGPoint(x: 300, y: 175))
+        postMove(to: CGPoint(x: 420, y: 175))
+        postMove(to: CGPoint(x: 260, y: 175))
+        postMove(to: CGPoint(x: 420, y: 175))
+        spin(0.5)
+        XCTAssertEqual(opener.performed, [.doubleClick])
+    }
+
+    func testFlickEndingOnAnotherRowRejected() {
+        store.triggerMode = .flick
+        resolver.set { [unowned self] _ in
+            self.fileResolution(path: "/tmp", frame: CGRect(x: 251, y: 165, width: 749, height: 20))
+        }
+        postMove(to: CGPoint(x: 300, y: 175))
+        postMove(to: CGPoint(x: 420, y: 175))
+        postMove(to: CGPoint(x: 260, y: 175))
+        postMove(to: CGPoint(x: 420, y: 195))
+        spin(0.5)
+        XCTAssertEqual(opener.performed, [])
+    }
+
     func testFlickSurvivesSubsequentMouseMove() {
         store.triggerMode = .flick
         resolver.set { [unowned self] _ in
