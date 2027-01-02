@@ -31,6 +31,7 @@ final class HoverMonitor {
     private let flagsProvider: () -> CGEventFlags
     private let leftMouseDownProvider: () -> Bool
     private let mouseLocationProvider: () -> CGPoint
+    private let cursorFeedback: (CGPoint) -> Void
     private var machine: HoverStateMachine
 
     private var eventTap: CFMachPort?
@@ -106,7 +107,8 @@ final class HoverMonitor {
         frontmostBundleIDProvider: @escaping () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
         flagsProvider: @escaping () -> CGEventFlags = { CGEventSource.flagsState(.combinedSessionState) },
         leftMouseDownProvider: @escaping () -> Bool = { CGEventSource.buttonState(.combinedSessionState, button: .left) },
-        mouseLocationProvider: @escaping () -> CGPoint = { CGEvent(source: nil)?.location ?? .zero }
+        mouseLocationProvider: @escaping () -> CGPoint = { CGEvent(source: nil)?.location ?? .zero },
+        cursorFeedback: @escaping (CGPoint) -> Void = { CursorFeedback.shared.show(at: $0) }
     ) {
         self.store = store
         self.resolver = resolver
@@ -115,6 +117,7 @@ final class HoverMonitor {
         self.flagsProvider = flagsProvider
         self.leftMouseDownProvider = leftMouseDownProvider
         self.mouseLocationProvider = mouseLocationProvider
+        self.cursorFeedback = cursorFeedback
         self.machine = HoverStateMachine(config: Self.configuration(from: store))
         store.onChange = { [weak self] in self?.settingsDidChange() }
     }
@@ -818,6 +821,7 @@ final class HoverMonitor {
         guard store.feedbackEnabled else { return }
         NotificationCenter.default.post(name: .mouseHoverDidFire, object: nil)
         FeedbackService.shared.play()
+        cursorFeedback(mouseLocationProvider())
     }
 
     private static func describeResolution(_ resolution: HoverResolution, elapsedMs: Double) -> String {

@@ -53,6 +53,7 @@ final class HoverMonitorTests: XCTestCase {
     private var opener: FakeOpener!
     private var lastPoint = CGPoint(x: 10, y: 10)
     private var frontmostBundleID = "com.test.app"
+    private var cursorFeedbackPoints: [CGPoint] = []
     private var monitor: HoverMonitor!
 
     override func setUp() {
@@ -68,6 +69,7 @@ final class HoverMonitorTests: XCTestCase {
         opener = FakeOpener()
         lastPoint = CGPoint(x: 10, y: 10)
         frontmostBundleID = "com.test.app"
+        cursorFeedbackPoints = []
         monitor = HoverMonitor(
             store: store,
             resolver: resolver,
@@ -75,7 +77,8 @@ final class HoverMonitorTests: XCTestCase {
             frontmostBundleIDProvider: { [weak self] in self?.frontmostBundleID },
             flagsProvider: { [] },
             leftMouseDownProvider: { false },
-            mouseLocationProvider: { [weak self] in self?.lastPoint ?? .zero }
+            mouseLocationProvider: { [weak self] in self?.lastPoint ?? .zero },
+            cursorFeedback: { [weak self] point in self?.cursorFeedbackPoints.append(point) }
         )
     }
 
@@ -406,7 +409,7 @@ final class HoverMonitorTests: XCTestCase {
         XCTAssertEqual(opener.performed.count, 2)
     }
 
-    func testFeedbackNotificationOnlyWhenEnabled() {
+    func testFeedbackNotificationAndCursorAnimationOnlyWhenEnabled() {
         var notifications = 0
         let token = NotificationCenter.default.addObserver(forName: .mouseHoverDidFire, object: nil, queue: .main) { _ in
             notifications += 1
@@ -419,6 +422,7 @@ final class HoverMonitorTests: XCTestCase {
         spin(0.6)
         XCTAssertEqual(opener.performed.count, 1)
         XCTAssertEqual(notifications, 1)
+        XCTAssertEqual(cursorFeedbackPoints, [CGPoint(x: 10, y: 10)])
 
         store.feedbackEnabled = false
         resolver.set { [unowned self] _ in self.fileResolution(path: "/Users") }
@@ -426,6 +430,21 @@ final class HoverMonitorTests: XCTestCase {
         spin(0.6)
         XCTAssertEqual(opener.performed.count, 2)
         XCTAssertEqual(notifications, 1)
+        XCTAssertEqual(cursorFeedbackPoints, [CGPoint(x: 10, y: 10)])
+    }
+
+    func testFlickAlsoShowsCursorFeedback() {
+        store.triggerMode = .flick
+        resolver.set { [unowned self] _ in
+            self.fileResolution(path: "/tmp", frame: CGRect(x: 0, y: -20, width: 300, height: 60))
+        }
+        postMove(to: CGPoint(x: 100, y: 10))
+        postMove(to: CGPoint(x: 140, y: 10))
+        postMove(to: CGPoint(x: 95, y: 10))
+        postMove(to: CGPoint(x: 140, y: 10))
+        spin(0.5)
+        XCTAssertEqual(opener.performed, [.doubleClick])
+        XCTAssertEqual(cursorFeedbackPoints, [CGPoint(x: 140, y: 10)])
     }
 
     func testDiagnosticsRecordResolveAndFire() {

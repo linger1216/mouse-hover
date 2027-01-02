@@ -144,7 +144,7 @@ extension SettingsViewController {
             action: #selector(safeModeChanged)
         )
         feedbackCheckbox = checkbox(
-            lang.text("触发时播放提示音并闪烁菜单栏图标", "Play a sound and flash the menu bar icon on trigger"),
+            lang.text("触发时播放提示音并在鼠标处显示动画", "Play a sound and show a cursor animation on trigger"),
             action: #selector(feedbackChanged)
         )
         menuIconPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -152,8 +152,8 @@ extension SettingsViewController {
         menuIconPopup.target = self
         menuIconPopup.action = #selector(menuIconChanged)
         let safetyHint = captionLabel(lang.text(
-            "安全模式降低“其他界面元素”的误触风险；密码框与文本输入框始终不会触发。提示音与图标闪烁可随时关闭。",
-            "Safe mode reduces accidental clicks on other UI elements; password fields and text inputs never trigger. Sound and icon flash can be turned off anytime."
+            "安全模式降低“其他界面元素”的误触风险；密码框与文本输入框始终不会触发。提示音与鼠标动画可随时关闭，菜单栏图标不会变化。",
+            "Safe mode reduces accidental clicks on other UI elements; password fields and text inputs never trigger. Sound and cursor animation can be turned off anytime; the menu bar icon does not change."
         ))
         addSection(to: stack, title: lang.text("安全与反馈", "Safety & Feedback"), views: [
             safeModeCheckbox,

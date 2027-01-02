@@ -23,9 +23,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var settingsWindow: NSWindow?
     private var settingsController: SettingsViewController?
     private var updateObserver: NSObjectProtocol?
-    private var fireObserver: NSObjectProtocol?
-    private var flashWork: DispatchWorkItem?
-    private var flashGeneration = 0
 
     private let presetDelays = [200, 300, 500, 800]
 
@@ -37,9 +34,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     deinit {
         if let observer = updateObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
-        if let observer = fireObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }
@@ -149,13 +143,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             queue: .main
         ) { [weak self] _ in
             self?.refreshMenu()
-        }
-        fireObserver = NotificationCenter.default.addObserver(
-            forName: .mouseHoverDidFire,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.flashIcon()
         }
         refreshMenu()
     }
@@ -372,25 +359,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
-
-    private func flashIcon() {
-        guard let button = statusItem?.button else { return }
-        flashGeneration += 1
-        let generation = flashGeneration
-        flashWork?.cancel()
-        if let image = NSImage(systemSymbolName: "cursorarrow.click.2", accessibilityDescription: "MouseHover") {
-            image.isTemplate = true
-            button.image = image
-        }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.flashGeneration == generation else { return }
-            self.flashWork = nil
-            self.refreshMenu()
-        }
-        flashWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
-    }
-
     @objc private func resumeMonitoring() {
         monitor.resume()
         refreshMenu()
